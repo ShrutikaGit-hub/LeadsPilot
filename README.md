@@ -1,0 +1,65 @@
+# LeadPilot — ready-to-configure starter
+
+LeadPilot discovers businesses through an Apify Actor, visits public business websites, extracts visible email/phone/contact-page details, detects contact forms, and stores results in MongoDB. It includes a React campaign dashboard with per-user login.
+
+## Important: what is and isn't automatic
+- Business discovery and public website contact extraction are automated.
+- Contact forms can be submitted when the campaign creator explicitly enables submission and supplies sender details and a message template. The worker supports conventional HTML forms; it skips CAPTCHA/anti-bot challenges, cross-domain form actions, unsupported forms, and unknown required fields. A successful HTTP response is recorded as a submission attempt, not proof of delivery.
+- Provider credentials and a valid provider account are required for real searches. Apify additionally requires an Actor ID and the input schema expected by that Actor.
+- This is a runnable MVP foundation, not a claim of production certification. Test with a small campaign before scaling.
+
+## Requirements
+- Python 3.11 or 3.12
+- Node.js 20+
+- MongoDB running locally OR a MongoDB Atlas connection string
+- An Apify token + Actor ID
+
+## Windows quick start (no Docker, no Redis required)
+
+1. Extract this ZIP.
+2. Ensure MongoDB is running. If you use Atlas, copy its connection string.
+3. In the project root, copy `.env.example` into the backend as `.env`:
+   `copy .env.example backend\\.env`
+4. Open `backend/.env` and set:
+   - `MONGODB_URL` to your MongoDB URI
+   - `APIFY_API_TOKEN` and `APIFY_ACTOR_ID`
+   - `DEFAULT_PROVIDER=apify`
+5. Start backend in Terminal 1:
+   ```powershell
+   cd backend
+   py -3.12 -m venv venv
+   .\venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   ```
+   If `py -3.12` is unavailable, use `python -m venv venv`.
+6. Start frontend in Terminal 2:
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev
+   ```
+7. Open http://localhost:5173. API docs: http://127.0.0.1:8000/docs.
+8. Create a campaign with a business query and city. Start with 5–10 leads to verify provider output before trying 100.
+
+## Provider setup
+
+### Apify
+Set `APIFY_API_TOKEN` and `APIFY_ACTOR_ID`. `APIFY_ACTOR_INPUT_JSON` must match the exact input schema of your chosen Actor. The app sends the JSON body to Apify's synchronous dataset-items endpoint and includes a best-effort `searchQuery` and `maxItems` field. Different Actors use different input names, so configure this JSON to match your Actor. See https://docs.apify.com/api/v2/getting-started.
+
+## Troubleshooting
+- `MongoDB connection failed`: check that MongoDB service is running and `MONGODB_URL` is correct. For Atlas, allow your current IP in Network Access and use the database user credentials.
+- `Provider is not configured`: add the required API key/token in `backend/.env` and restart FastAPI.
+- Apify returns input validation error: open your Actor page, inspect its Input tab/schema, then set `APIFY_ACTOR_INPUT_JSON` to the required fields. The Actor ID alone is not enough.
+- No websites found: try a more specific query/city or another provider.
+- Website blocks crawling: the app records the error and moves on; it does not attempt to bypass access controls.
+
+## Contact form submission
+
+In the New Campaign dialog, enable automatic contact-form submission and provide sender name, email, and message template. You can use `{{business_name}}` and `{{city}}` in the message. Start with a small, authorized test campaign. Review `form_submit_status` and `form_submit_message` on each lead. Status `submitted` means the form request was sent and received a non-error HTTP response; it does not guarantee the recipient received or read it. Forms protected by CAPTCHA, anti-bot checks, login, or unsupported JavaScript flows require manual handling.
+
+## Why this build doesn't require Redis/Celery
+To get your first working end-to-end test with fewer setup steps, this MVP uses FastAPI BackgroundTasks. MongoDB stores campaign and lead data. Redis/Celery can be added when you need durable queues, retries, multiple workers, and larger production workloads. The tradeoff is that background work runs inside the API process and can be interrupted if that process stops.
+
+## VPS deployment (after local test)
+Use a Linux VPS, install Python, Node.js, MongoDB/Atlas access, and a reverse proxy such as Nginx. Run the FastAPI app under systemd and serve the built React `frontend/dist` via Nginx. Keep `.env` outside source control. Do not expose MongoDB publicly. Add authentication and HTTPS before exposing this MVP to the public.
