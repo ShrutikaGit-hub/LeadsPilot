@@ -985,6 +985,51 @@ def _fit_value(kind, value, meta):
     return value
 
 
+def _field_wants_number(meta, kind=""):
+    """True when the input looks numeric (budget, amount, qty, type=number, etc.)."""
+    typ = (meta.get("type") or "").lower()
+    if typ in ("number", "range", "tel"):
+        return True
+    if kind in ("budget", "zip", "phone"):
+        return True
+    bits = " ".join([
+        kind or "",
+        meta.get("own") or "",
+        meta.get("label") or "",
+        meta.get("text") or "",
+        meta.get("pattern") or "",
+    ]).lower()
+    return bool(re.search(
+        r"budget|amount|price|cost|fee|salary|revenue|"
+        r"\bqty\b|quantity|\bage\b|pin|zip|postal|digit|"
+        r"number|employees|headcount|years?",
+        bits,
+    ))
+
+
+def _dummy_value_for_field(meta, kind=""):
+    """
+    Fallback for unknown / empty fields:
+    numeric-looking → 123, otherwise → xyz.
+    """
+    typ = (meta.get("type") or "").lower()
+    if typ in ("password", "file", "hidden", "checkbox", "radio", "submit", "button", "reset", "image"):
+        return ""
+    maxlength = int(meta.get("maxlength") or 0)
+    if _field_wants_number(meta, kind):
+        if kind == "phone" or "phone" in (meta.get("own") or "") or "mobile" in (meta.get("own") or ""):
+            value = "9876543210"
+        else:
+            value = "123"
+        if 0 < maxlength < len(value):
+            return value[:maxlength]
+        return value
+    value = "xyz"
+    if 0 < maxlength < len(value):
+        return value[:maxlength]
+    return value
+
+
 def _type_value(field, value):
     field.fill(value, timeout=8000)
     try:
@@ -1089,12 +1134,17 @@ def _fill_form_fields(chosen, values, preferences):
 
         if m["value"]:
             continue  # already pre-filled by the website
+        if m["type"] == "password":
+            continue
         value = values.get(kind, "") if kind else ""
+        # Unknown / empty fields (budget, service text, random inputs) get dummy data.
+        if not value:
+            value = _dummy_value_for_field(m, kind)
         if not value:
             if m["required"]:
                 missing.append(f"{label} (no value for '{kind or 'unknown'}' field)")
             continue
-        value = _fit_value(kind, value, m)
+        value = _fit_value(kind or "unknown", value, m)
         try:
             _type_value(field, value)
             filled.append(label if kind == "message" else f"{label}={value[:30]}")
