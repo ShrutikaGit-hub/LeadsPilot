@@ -105,7 +105,8 @@ def _timeout_result(minutes=None):
     }
 
 
-def _run_submission_steps(lead_id, campaign_id, sender, template, subject, city, submit_url, ai_prompt, lead):
+def _run_submission_steps(lead_id, campaign_id, sender, template, subject, city, submit_url, ai_prompt, lead,
+                          state="", country=""):
     """
     Qualify -> Gemini -> fill/submit. Returns the final result dict.
     Does not mark the lead done; the caller completes it.
@@ -149,10 +150,11 @@ def _run_submission_steps(lead_id, campaign_id, sender, template, subject, city,
             campaigns.update_one({"_id": campaign_id}, {"$inc": {"saved": -1, "excluded_no_form": 1}})
         return result
 
+    location_label = ", ".join(x for x in (city, state, country) if x) or city
     message, ai_status, ai_error = generate_personalized_message(
         website_url=lead.get("website") or submit_url,
         business_name=lead.get("name") or "your business",
-        city=city,
+        city=location_label,
         sender=sender or {},
         fallback_template=template,
         subject=subject,
@@ -167,7 +169,7 @@ def _run_submission_steps(lead_id, campaign_id, sender, template, subject, city,
 
     result = submit_contact_form(
         found_on or submit_url, sender or {}, message, subject,
-        qualification=qualification, city=city or "",
+        qualification=qualification, city=city or "", state=state or "", country=country or "",
     )
     return {"ai_message_status": ai_status, **qualification, **result}
 
@@ -285,7 +287,9 @@ def submit_lead_task(self, lead_id, campaign_id, sender, template, subject, city
         "sender": sender or {},
         "template": template,
         "subject": subject,
-        "city": city,
+        "city": city or campaign.get("city") or "",
+        "state": campaign.get("state") or "",
+        "country": campaign.get("country") or "",
         "submit_url": submit_url,
         "ai_prompt": ai_prompt,
         "lead": {

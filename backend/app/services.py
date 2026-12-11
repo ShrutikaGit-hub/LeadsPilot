@@ -755,12 +755,15 @@ def _dropdown_kind(context: str) -> str:
     return ""
 
 
-def _fill_preferences(subject="", city=""):
+def _fill_preferences(subject="", city="", state="", country=""):
     """Ordered option preferences per field topic; the last resort is the first real option."""
+    city_pref = city or FORM_FILL_CITY
+    state_pref = state or FORM_FILL_STATE
+    country_pref = country or FORM_FILL_COUNTRY
     return {
-        "city": [FORM_FILL_CITY or city, "Other", "Others"] + FORM_FILL_CITY_FALLBACKS,
-        "state": [FORM_FILL_STATE, "Other"],
-        "country": [FORM_FILL_COUNTRY],
+        "city": [city_pref, "Other", "Others"] + FORM_FILL_CITY_FALLBACKS,
+        "state": [state_pref, "Other"],
+        "country": [country_pref],
         "service": FORM_FILL_SERVICES + ["Other", "Others"],
         "subject": [subject, "General", "Business", "Partnership", "Enquiry", "Inquiry", "Other"],
         "source": ["Google", "Search Engine", "Internet", "Online", "Website", "Other"],
@@ -910,8 +913,10 @@ CONSENT_RE = re.compile(r"agree|consent|privacy|terms|accept|authori[sz]e|i conf
 MARKETING_OPT_IN_RE = re.compile(r"newsletter|subscribe|promotion|offers|marketing (emails|communication)|updates", re.I)
 
 
-def _sender_values(sender, subject, message, city=""):
-    city = FORM_FILL_CITY or city
+def _sender_values(sender, subject, message, city="", state="", country=""):
+    city = city or FORM_FILL_CITY
+    state = state or FORM_FILL_STATE
+    country = country or FORM_FILL_COUNTRY
     name = (sender.get("name") or "").strip()
     parts = name.split()
     company = (sender.get("company") or "").strip()
@@ -930,9 +935,9 @@ def _sender_values(sender, subject, message, city=""):
         "subject": subject or "Business enquiry",
         "message": message or "",
         "city": city,
-        "state": FORM_FILL_STATE,
-        "country": FORM_FILL_COUNTRY,
-        "address": ", ".join(x for x in (city, FORM_FILL_STATE, FORM_FILL_COUNTRY) if x),
+        "state": state,
+        "country": country,
+        "address": ", ".join(x for x in (city, state, country) if x),
         "service": FORM_FILL_SERVICE_TEXT,
     }
 
@@ -1336,12 +1341,12 @@ def _extract_submit_feedback(before_text, after_text, errors=None, patterns=()):
 
 
 def submit_contact_form(url, sender, message, subject="Business enquiry", qualification=None,
-                        dry_run=False, city=""):
+                        dry_run=False, city="", state="", country=""):
     """
     Fill the best qualified visible form-like area. CAPTCHA is never bypassed.
     Explicit confirmation is required for a 'confirmed' result. dry_run fills
-    the form but never clicks submit. City/service choices come from the
-    FORM_FILL_* settings (campaign city is the fallback when FORM_FILL_CITY is empty).
+    the form but never clicks submit. Location preferences use the campaign
+    country/state/city, with FORM_FILL_* as fallbacks.
     """
     if not url:
         return _form_result("no_form", "No contact form URL was found.")
@@ -1384,8 +1389,8 @@ def submit_contact_form(url, sender, message, subject="Business enquiry", qualif
                         "The qualified form could not be selected again after page rendering.",
                     )
 
-                values = _sender_values(sender, subject, message, city)
-                preferences = _fill_preferences(subject, city)
+                values = _sender_values(sender, subject, message, city, state, country)
+                preferences = _fill_preferences(subject, city, state, country)
                 filled, missing = _fill_form_fields(chosen, values, preferences)
                 dd_filled, dd_missing = _fill_custom_dropdowns(page, frame, chosen, preferred=preferences)
                 filled += dd_filled

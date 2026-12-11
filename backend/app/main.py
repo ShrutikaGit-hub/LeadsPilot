@@ -2,7 +2,6 @@ import uuid
 from io import BytesIO
 from datetime import datetime, timezone
 from typing import Optional
-from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -19,11 +18,11 @@ from .db import client, campaigns, leads, users
 from .config import (
     CORS_ORIGINS, MAX_LEADS_PER_CAMPAIGN,
     APIFY_API_TOKEN, APIFY_ACTOR_ID,
-    REDIS_URL, GEMINI_API_KEY, BRANCH_OPTIONS, BRANCH_LABELS, BRANCH_SEARCH_QUERIES,
-    CITY_OPTIONS, LEAD_SUBMIT_TIMEOUT_SECONDS,
+    REDIS_URL, GEMINI_API_KEY, LEAD_SUBMIT_TIMEOUT_SECONDS,
 )
+from .categories import load_category_tree, find_subcategory, default_search_query
 from .default_ai_prompt import DEFAULT_AI_PROMPT
-from .tasks import run_campaign_task, run_direct_campaign_task
+from .tasks import run_campaign_task
 from .auth import (
     RegisterIn, LoginIn, get_current_user, hash_password, verify_password,
     create_access_token, serialize_user,
@@ -52,22 +51,24 @@ class CampaignAuthorizationIn(BaseModel):
 
 class CampaignIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
-    branch: str = Field(default="healthcare")
-    query: str = Field(default="", max_length=160)
+    category: str = Field(min_length=1, max_length=120)
+    subcategory: str = Field(min_length=1, max_length=160)
+    query: str = Field(min_length=2, max_length=160)
+    country: str = Field(min_length=2, max_length=100)
+    state: str = Field(min_length=2, max_length=100)
     city: str = Field(min_length=2, max_length=100)
-    ai_prompt: str = Field(default="", max_length=50000)
+    ai_prompt: str = Field(min_length=1, max_length=50000)
     provider: str = Field(default="apify")
     limit: int = Field(default=25, ge=1, le=MAX_LEADS_PER_CAMPAIGN)
-    auto_submit: bool = False
+    auto_submit: bool = True
     authorized_outreach: bool = False
-    sender_name: str = Field(default="", max_length=120)
-    sender_email: str = Field(default="", max_length=254)
-    sender_phone: str = Field(default="", max_length=40)
-    sender_company: str = Field(default="", max_length=120)
-    sender_website: str = Field(default="", max_length=240)
+    sender_name: str = Field(min_length=1, max_length=120)
+    sender_email: str = Field(min_length=3, max_length=254)
+    sender_phone: str = Field(min_length=1, max_length=40)
+    sender_company: str = Field(min_length=1, max_length=120)
+    sender_website: str = Field(min_length=1, max_length=240)
     message_template: str = Field(default="", max_length=3000)
-    message_subject: str = Field(default="Business enquiry", max_length=160)
-    website_url: str = Field(default="", max_length=500)
+    message_subject: str = Field(min_length=1, max_length=160)
 
 
 @app.get("/api/health")
@@ -138,34 +139,44 @@ def create_campaign(payload: CampaignIn, user=Depends(get_current_user)):
     if provider != "apify":
         raise HTTPException(400, "Provider must be apify")
 
-    branch = payload.branch.strip().lower()
-    if branch not in BRANCH_OPTIONS:
-        raise HTTPException(400, f"Branch must be one of: {', '.join(BRANCH_OPTIONS)}")
+    category_meta, subcategory_meta = find_subcategory(payload.category, payload.subcategory)
+    if not category_meta or not subcategory_meta:
+        raise HTTPException(400, "Select a valid Google Business category and subcategory.")
 
+    country = payload.country.strip()
+    state = payload.state.strip()
     city = payload.city.strip()
-    if not city:
-        raise HTTPException(400, "Location / city is required.")
-
-    query = payload.query.strip() or BRANCH_SEARCH_QUERIES.get(branch, branch)
+    if not country or not state or not city:
+        raise HTTPException(400, "Country, state, and city are required.")
+    category = category_meta["label"]
+    subcategory = subcategory_meta["label"]
+    query = payload.query.strip() or default_search_query(category, subcategory)
     ai_prompt = payload.ai_prompt.strip() or DEFAULT_AI_PROMPT
+    if not ai_prompt:
+        raise HTTPException(400, "AI prompt is required.")
+    if not query:
+        raise HTTPException(400, "Search refinement is required.")
 
-    direct_url = payload.website_url.strip()
-    if direct_url:
-        parsed = urlparse(direct_url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise HTTPException(400, "Enter a valid website URL beginning with https://")
-    elif not (APIFY_API_TOKEN and APIFY_ACTOR_ID):
+    if not (APIFY_API_TOKEN and APIFY_ACTOR_ID):
         raise HTTPException(400, "Add APIFY_API_TOKEN and APIFY_ACTOR_ID to backend/.env and restart the backend.")
 
-    if payload.auto_submit:
-        if not all([payload.sender_name.strip(), payload.sender_email.strip()]):
-            raise HTTPException(400, "Automatic submission requires sender name and sender email.")
-        if "@" not in payload.sender_email:
-            raise HTTPException(400, "Enter a valid sender email address.")
-        if not payload.message_template.strip() and not GEMINI_API_KEY:
-            raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
-        if not ai_prompt and not payload.message_template.strip() and not GEMINI_API_KEY:
-            raise HTTPException(400, "Provide an AI prompt or a fallback message template.")
+    if not payload.auto_submit:
+        raise HTTPException(400, "Automatic contact-form submission must be enabled.")
+    if not payload.authorized_outreach:
+        raise HTTPException(400, "Confirm that you are authorized to contact businesses in this campaign.")
+    if not all([
+        payload.sender_name.strip(),
+        payload.sender_email.strip(),
+        payload.sender_phone.strip(),
+        payload.sender_company.strip(),
+        payload.sender_website.strip(),
+        payload.message_subject.strip(),
+    ]):
+        raise HTTPException(400, "Sender name, email, phone, company, website, and message subject are required.")
+    if "@" not in payload.sender_email:
+        raise HTTPException(400, "Enter a valid sender email address.")
+    if not GEMINI_API_KEY and not payload.message_template.strip():
+        raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
 
     campaign_id = str(uuid.uuid4())
     user_id = str(user["_id"])
@@ -173,23 +184,28 @@ def create_campaign(payload: CampaignIn, user=Depends(get_current_user)):
         "_id": campaign_id,
         "user_id": user_id,
         "name": payload.name,
-        "branch": branch,
+        "category": category,
+        "subcategory": subcategory,
+        "category_id": category_meta["id"],
+        "subcategory_id": subcategory_meta["id"],
         "query": query,
+        "country": country,
+        "state": state,
         "city": city,
         "ai_prompt": ai_prompt,
-        "provider": "direct-url" if direct_url else provider,
-        "website_url": direct_url,
+        "provider": provider,
+        "website_url": "",
         "limit": payload.limit,
-        "auto_submit": payload.auto_submit,
-        "authorized_outreach": bool(payload.auto_submit and payload.authorized_outreach),
-        "authorization_updated_at": datetime.now(timezone.utc) if payload.auto_submit and payload.authorized_outreach else None,
-        "sender_name": payload.sender_name,
-        "sender_email": payload.sender_email,
-        "sender_phone": payload.sender_phone,
-        "sender_company": payload.sender_company,
-        "sender_website": payload.sender_website,
+        "auto_submit": True,
+        "authorized_outreach": True,
+        "authorization_updated_at": datetime.now(timezone.utc),
+        "sender_name": payload.sender_name.strip(),
+        "sender_email": payload.sender_email.strip(),
+        "sender_phone": payload.sender_phone.strip(),
+        "sender_company": payload.sender_company.strip(),
+        "sender_website": payload.sender_website.strip(),
         "message_template": payload.message_template,
-        "message_subject": payload.message_subject,
+        "message_subject": payload.message_subject.strip(),
         "status": "queued",
         "processed": 0,
         "found": 0,
@@ -206,31 +222,22 @@ def create_campaign(payload: CampaignIn, user=Depends(get_current_user)):
         raise HTTPException(503, f"MongoDB unavailable: {exc}")
 
     sender = {
-        "name": payload.sender_name,
-        "email": payload.sender_email,
-        "phone": payload.sender_phone,
-        "company": payload.sender_company,
-        "website": payload.sender_website,
+        "name": payload.sender_name.strip(),
+        "email": payload.sender_email.strip(),
+        "phone": payload.sender_phone.strip(),
+        "company": payload.sender_company.strip(),
+        "website": payload.sender_website.strip(),
     }
 
     try:
-        if direct_url:
-            run_direct_campaign_task.apply_async(
-                args=[
-                    campaign_id, direct_url, city, payload.auto_submit,
-                    sender, payload.message_template, payload.message_subject, ai_prompt,
-                ],
-                queue="discovery",
-            )
-        else:
-            run_campaign_task.apply_async(
-                args=[
-                    campaign_id, query, city, provider, payload.limit,
-                    payload.auto_submit, sender, payload.message_template,
-                    payload.message_subject, ai_prompt,
-                ],
-                queue="discovery",
-            )
+        run_campaign_task.apply_async(
+            args=[
+                campaign_id, query, city, provider, payload.limit,
+                True, sender, payload.message_template,
+                payload.message_subject.strip(), ai_prompt,
+            ],
+            queue="discovery",
+        )
     except Exception as exc:
         campaigns.update_one({"_id": campaign_id}, {"$set": {
             "status": "failed",
@@ -321,12 +328,21 @@ def _join_list(value):
     return str(value or "")
 
 
+def _location_label(row):
+    parts = [
+        row.get("city") or row.get("campaign_city") or "",
+        row.get("state") or row.get("campaign_state") or "",
+        row.get("country") or row.get("campaign_country") or "",
+    ]
+    return ", ".join(p for p in parts if p)
+
+
 def _lead_workbook(rows, filename):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Leads"
     headers = [
-        "Campaign", "Branch", "Location", "Business", "Category", "Website", "Contact Page",
+        "Campaign", "Category", "Subcategory", "Location", "Business", "Maps Category", "Website", "Contact Page",
         "Emails", "Phones", "Address", "Contact Form Detected",
         "Gemini Message", "AI Message Status", "AI Message Error",
         "Submission Status", "Submission Detail", "Submit Page Message / Error",
@@ -341,10 +357,11 @@ def _lead_workbook(rows, filename):
     for lead in rows:
         sheet.append([
             lead.get("campaign_name", ""),
-            lead.get("branch", ""),
-            lead.get("city", "") or lead.get("campaign_city", ""),
+            lead.get("category", "") or lead.get("branch", ""),
+            lead.get("subcategory", ""),
+            _location_label(lead),
             lead.get("name", ""),
-            lead.get("category", ""),
+            lead.get("maps_category") or lead.get("business_category") or "",
             lead.get("website", ""),
             lead.get("contact_page", ""),
             "; ".join(lead.get("emails") or []),
@@ -362,7 +379,7 @@ def _lead_workbook(rows, filename):
             lead.get("crawl_status", ""),
             str(lead.get("created_at", "")),
         ])
-    widths = [24, 14, 14, 30, 24, 38, 38, 32, 24, 38, 18, 75, 22, 45, 20, 55, 55, 45, 40, 18, 24]
+    widths = [24, 18, 22, 28, 30, 24, 38, 38, 32, 24, 38, 18, 75, 22, 45, 20, 55, 55, 45, 40, 18, 24]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
@@ -404,8 +421,12 @@ def export_campaign_leads(campaign_id: str, user=Depends(get_current_user)):
     rows = list(leads.find({"campaign_id": {"$in": campaign_ids}, **VISIBLE}).sort("created_at", -1))
     for row in rows:
         row["campaign_name"] = campaign.get("name", "")
-        row["branch"] = campaign.get("branch", "")
+        row["maps_category"] = row.get("category", "")
+        row["category"] = campaign.get("category") or campaign.get("branch", "")
+        row["subcategory"] = campaign.get("subcategory", "")
         row["campaign_city"] = campaign.get("city", "")
+        row["campaign_state"] = campaign.get("state", "")
+        row["campaign_country"] = campaign.get("country", "")
     safe_name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in campaign.get("name", "campaign"))
     return _lead_workbook(rows, f"{safe_name}-leads.xlsx")
 
@@ -413,7 +434,10 @@ def export_campaign_leads(campaign_id: str, user=Depends(get_current_user)):
 @app.get("/api/leads/export.xlsx")
 def export_all_leads(user=Depends(get_current_user)):
     user_id = str(user["_id"])
-    campaign_docs = list(campaigns.find({"user_id": user_id}, {"_id": 1, "name": 1, "branch": 1, "city": 1}))
+    campaign_docs = list(campaigns.find(
+        {"user_id": user_id},
+        {"_id": 1, "name": 1, "category": 1, "subcategory": 1, "branch": 1, "city": 1, "state": 1, "country": 1},
+    ))
     ids = [item["_id"] for item in campaign_docs]
     if not ids:
         return _lead_workbook([], "leadpilot-all-leads.xlsx")
@@ -425,8 +449,12 @@ def export_all_leads(user=Depends(get_current_user)):
     for row in rows:
         info = meta.get(str(row.get("campaign_id", "")), {})
         row["campaign_name"] = info.get("name", "")
-        row["branch"] = info.get("branch", "")
+        row["maps_category"] = row.get("category", "")
+        row["category"] = info.get("category") or info.get("branch", "")
+        row["subcategory"] = info.get("subcategory", "")
         row["campaign_city"] = info.get("city", "")
+        row["campaign_state"] = info.get("state", "")
+        row["campaign_country"] = info.get("country", "")
     return _lead_workbook(rows, "leadpilot-all-leads.xlsx")
 
 
@@ -436,8 +464,7 @@ def config():
         "default_provider": "apify",
         "max_leads": MAX_LEADS_PER_CAMPAIGN,
         "gemini_configured": bool(GEMINI_API_KEY),
-        "branches": [{"id": key, "label": BRANCH_LABELS[key]} for key in BRANCH_OPTIONS],
-        "cities": CITY_OPTIONS,
+        "categories": load_category_tree(),
         "lead_submit_timeout_seconds": LEAD_SUBMIT_TIMEOUT_SECONDS,
         "default_ai_prompt": DEFAULT_AI_PROMPT,
         "providers": {

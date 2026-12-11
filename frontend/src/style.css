@@ -527,6 +527,12 @@ footer {
     gap: 12px
 }
 
+.three {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 12px
+}
+
 .note {
     display: flex;
     gap: 8px;
@@ -643,7 +649,8 @@ a:hover {
         gap: 10px
     }
 
-    .two {
+    .two,
+    .three {
         grid-template-columns: 1fr
     }
 
