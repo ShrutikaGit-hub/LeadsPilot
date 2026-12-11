@@ -1,7 +1,7 @@
 # LeadPilot — ready-to-configure starter
 
 LeadPilot discovers businesses through an Apify Actor, visits public business websites, extracts visible email/phone/contact-page details, detects contact forms, and stores results in MongoDB. It includes a React campaign dashboard with per-user login.
-
+-
 ## Important: what is and isn't automatic
 - Business discovery and public website contact extraction are automated.
 - Contact forms can be submitted when the campaign creator explicitly enables submission and supplies sender details and a message template. The worker supports conventional HTML forms; it skips CAPTCHA/anti-bot challenges, cross-domain form actions, unsupported forms, and unknown required fields. A successful HTTP response is recorded as a submission attempt, not proof of delivery.
