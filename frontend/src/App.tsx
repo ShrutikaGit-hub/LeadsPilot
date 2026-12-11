@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
 import { Activity, Building2, CircleHelp, Download, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
 
-const API = '/api'
+const API = '/leadpilot/api'
 const TOKEN_KEY = 'leadpilot_token'
 const DEFAULT_COUNTRY_CODE = 'IN'
 const DEFAULT_STATE_CODE = 'MH'
@@ -192,18 +192,18 @@ export default function App() {
       return
     }
     let cancelled = false
-    ;(async () => {
-      try {
-        const response = await fetch(`${API}/auth/me`, { headers: authHeaders(token, false) })
-        if (!response.ok) throw new Error('Session expired')
-        const me = await response.json()
-        if (!cancelled) setUser(me)
-      } catch {
-        if (!cancelled) logout()
-      } finally {
-        if (!cancelled) setAuthChecking(false)
-      }
-    })()
+      ; (async () => {
+        try {
+          const response = await fetch(`${API}/auth/me`, { headers: authHeaders(token, false) })
+          if (!response.ok) throw new Error('Session expired')
+          const me = await response.json()
+          if (!cancelled) setUser(me)
+        } catch {
+          if (!cancelled) logout()
+        } finally {
+          if (!cancelled) setAuthChecking(false)
+        }
+      })()
     return () => { cancelled = true }
   }, [token])
 
@@ -262,65 +262,65 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    ;(async () => {
-      try {
-        setLocationLoading(true)
-        const list = await getCountries()
-        if (cancelled) return
-        const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
-        setCountries(sorted)
-        const india = sorted.find(c => c.iso2 === DEFAULT_COUNTRY_CODE) || sorted[0]
-        if (!india) return
-        setForm(current => current.countryCode
-          ? current
-          : {
+      ; (async () => {
+        try {
+          setLocationLoading(true)
+          const list = await getCountries()
+          if (cancelled) return
+          const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
+          setCountries(sorted)
+          const india = sorted.find(c => c.iso2 === DEFAULT_COUNTRY_CODE) || sorted[0]
+          if (!india) return
+          setForm(current => current.countryCode
+            ? current
+            : {
               ...current,
               countryCode: india.iso2,
               country: india.name,
             })
-      } catch (err: any) {
-        if (!cancelled) setError(err?.message || 'Could not load countries')
-      } finally {
-        if (!cancelled) setLocationLoading(false)
-      }
-    })()
+        } catch (err: any) {
+          if (!cancelled) setError(err?.message || 'Could not load countries')
+        } finally {
+          if (!cancelled) setLocationLoading(false)
+        }
+      })()
     return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
     if (!form.countryCode) return
     let cancelled = false
-    ;(async () => {
-      try {
-        setLocationLoading(true)
-        const list = await getStatesOfCountry(form.countryCode)
-        if (cancelled) return
-        const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
-        setStates(sorted)
-        const preferred = sorted.find(s => s.iso2 === form.stateCode)
-          || sorted.find(s => s.iso2 === DEFAULT_STATE_CODE && form.countryCode === DEFAULT_COUNTRY_CODE)
-          || sorted[0]
-        const nextStateCode = preferred?.iso2 || ''
-        const nextStateName = preferred?.name || ''
-        setForm(current => {
-          if (current.countryCode !== form.countryCode) return current
-          if (preferred && current.stateCode === preferred.iso2 && current.state === preferred.name) return current
-          return {
-            ...current,
-            stateCode: nextStateCode,
-            state: nextStateName,
-            city: current.stateCode === nextStateCode ? current.city : '',
+      ; (async () => {
+        try {
+          setLocationLoading(true)
+          const list = await getStatesOfCountry(form.countryCode)
+          if (cancelled) return
+          const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
+          setStates(sorted)
+          const preferred = sorted.find(s => s.iso2 === form.stateCode)
+            || sorted.find(s => s.iso2 === DEFAULT_STATE_CODE && form.countryCode === DEFAULT_COUNTRY_CODE)
+            || sorted[0]
+          const nextStateCode = preferred?.iso2 || ''
+          const nextStateName = preferred?.name || ''
+          setForm(current => {
+            if (current.countryCode !== form.countryCode) return current
+            if (preferred && current.stateCode === preferred.iso2 && current.state === preferred.name) return current
+            return {
+              ...current,
+              stateCode: nextStateCode,
+              state: nextStateName,
+              city: current.stateCode === nextStateCode ? current.city : '',
+            }
+          })
+        } catch (err: any) {
+          if (!cancelled) {
+            setStates([])
+            setError(err?.message || 'Could not load states')
           }
-        })
-      } catch (err: any) {
-        if (!cancelled) {
-          setStates([])
-          setError(err?.message || 'Could not load states')
+        } finally {
+          if (!cancelled) setLocationLoading(false)
         }
-      } finally {
-        if (!cancelled) setLocationLoading(false)
-      }
-    })()
+      })()
     return () => { cancelled = true }
   }, [form.countryCode])
 
@@ -330,31 +330,31 @@ export default function App() {
       return
     }
     let cancelled = false
-    ;(async () => {
-      try {
-        setLocationLoading(true)
-        const list = await getCitiesOfState(form.countryCode, form.stateCode)
-        if (cancelled) return
-        const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
-        setCities(sorted)
-        const preferred = sorted.find(c => c.name === form.city)
-          || sorted.find(c => c.name === DEFAULT_CITY_NAME && form.stateCode === DEFAULT_STATE_CODE)
-          || sorted[0]
-        setForm(current => {
-          if (current.countryCode !== form.countryCode || current.stateCode !== form.stateCode) return current
-          const nextCity = preferred?.name || ''
-          if (current.city === nextCity) return current
-          return { ...current, city: nextCity }
-        })
-      } catch (err: any) {
-        if (!cancelled) {
-          setCities([])
-          setError(err?.message || 'Could not load cities')
+      ; (async () => {
+        try {
+          setLocationLoading(true)
+          const list = await getCitiesOfState(form.countryCode, form.stateCode)
+          if (cancelled) return
+          const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
+          setCities(sorted)
+          const preferred = sorted.find(c => c.name === form.city)
+            || sorted.find(c => c.name === DEFAULT_CITY_NAME && form.stateCode === DEFAULT_STATE_CODE)
+            || sorted[0]
+          setForm(current => {
+            if (current.countryCode !== form.countryCode || current.stateCode !== form.stateCode) return current
+            const nextCity = preferred?.name || ''
+            if (current.city === nextCity) return current
+            return { ...current, city: nextCity }
+          })
+        } catch (err: any) {
+          if (!cancelled) {
+            setCities([])
+            setError(err?.message || 'Could not load cities')
+          }
+        } finally {
+          if (!cancelled) setLocationLoading(false)
         }
-      } finally {
-        if (!cancelled) setLocationLoading(false)
-      }
-    })()
+      })()
     return () => { cancelled = true }
   }, [form.countryCode, form.stateCode])
 
@@ -611,6 +611,7 @@ export default function App() {
           onChange={e => setForm({ ...form, ai_prompt: e.target.value })}
           placeholder="Loading default GoVISIBLE prompt…"
         />
+
       </label>
       <label>Search refinement<input required minLength={2} value={form.query} onChange={e => setForm({ ...form, query: e.target.value })} placeholder="e.g. dental clinics" /><small className="sub">Used for discovery as “{'{query}'} in {'{city}'}”.</small></label>
       <label>Maximum leads<select required value={form.limit} onChange={e => setForm({ ...form, limit: Number(e.target.value) })}><option value={1}>1 (quick test)</option><option value={5}>5</option><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label>
