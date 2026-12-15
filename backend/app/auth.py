@@ -68,13 +68,18 @@ def admin_configured() -> bool:
     return bool(ADMIN_EMAIL and ADMIN_PASSWORD)
 
 
+def _secure_equal(left: str, right: str) -> bool:
+    """Constant-time compare that never raises on length mismatch."""
+    try:
+        return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+    except Exception:
+        return False
+
+
 def verify_admin_credentials(email: str, password: str) -> bool:
     if not admin_configured():
         return False
-    return (
-        hmac.compare_digest(email.strip().lower(), ADMIN_EMAIL)
-        and hmac.compare_digest(password, ADMIN_PASSWORD)
-    )
+    return _secure_equal(email.strip().lower(), ADMIN_EMAIL) and _secure_equal(password, ADMIN_PASSWORD)
 
 
 def admin_user_doc() -> dict:

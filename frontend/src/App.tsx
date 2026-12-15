@@ -75,6 +75,7 @@ type AppConfig = {
   gemini_configured?: boolean
   lead_submit_timeout_seconds?: number
   default_ai_prompt?: string
+  admin_login_configured?: boolean
 }
 
 const FALLBACK_CATEGORIES: CategoryOption[] = [
@@ -245,7 +246,13 @@ export default function App() {
         body: JSON.stringify(body),
       })
       const data = await response.json()
-      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Authentication failed')
+      if (!response.ok) {
+        const detail = typeof data.detail === 'string' ? data.detail : 'Authentication failed'
+        if (authMode === 'login' && authForm.role === 'admin' && detail === 'Invalid email or password.') {
+          throw new Error('Admin login is not active on this server. Deploy the latest backend and set ADMIN_EMAIL / ADMIN_PASSWORD in the server .env, then restart.')
+        }
+        throw new Error(detail)
+      }
       localStorage.setItem(TOKEN_KEY, data.token)
       setToken(data.token)
       setUser(data.user)

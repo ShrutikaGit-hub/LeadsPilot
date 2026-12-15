@@ -129,14 +129,18 @@ def login(payload: LoginIn):
     email = payload.email.strip().lower()
     role = (payload.role or "user").lower()
 
-    if role == "admin":
-        if not admin_configured():
-            raise HTTPException(503, "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env.")
-        if not verify_admin_credentials(email, payload.password):
-            raise HTTPException(401, "Invalid admin email or password.")
+    # Env admin credentials always win (even if the client omits role).
+    if verify_admin_credentials(email, payload.password):
+        if role == "user":
+            raise HTTPException(401, "This account is the admin login. Choose Role = Admin.")
         admin = admin_user_doc()
         token = create_access_token(ADMIN_USER_ID, ADMIN_EMAIL, role="admin")
         return {"token": token, "user": serialize_user(admin)}
+
+    if role == "admin":
+        if not admin_configured():
+            raise HTTPException(503, "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD on the server .env and restart the backend.")
+        raise HTTPException(401, "Invalid admin email or password.")
 
     user = users.find_one({"email": email})
     if not user or not verify_password(payload.password, user.get("password_hash", "")):
@@ -674,6 +678,7 @@ def config():
         "categories": load_category_tree(),
         "lead_submit_timeout_seconds": LEAD_SUBMIT_TIMEOUT_SECONDS,
         "default_ai_prompt": DEFAULT_AI_PROMPT,
+        "admin_login_configured": admin_configured(),
         "providers": {
             "apify": bool(APIFY_API_TOKEN and APIFY_ACTOR_ID),
         },
