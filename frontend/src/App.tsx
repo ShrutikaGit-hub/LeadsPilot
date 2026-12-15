@@ -8,7 +8,11 @@ const DEFAULT_COUNTRY_CODE = 'IN'
 const DEFAULT_STATE_CODE = 'MH'
 const DEFAULT_CITY_NAME = 'Pune'
 
-type User = { id: string; name: string; email: string; is_admin?: boolean }
+type User = { id: string; name: string; email: string; role?: string; is_admin?: boolean }
+
+function userIsAdmin(u?: User | null) {
+  return Boolean(u?.is_admin || u?.role === 'admin' || u?.id === 'env-admin')
+}
 type AdminUser = User & { campaigns: number; leads_saved: number; created_at?: string; last_campaign_at?: string }
 type AdminCampaign = Campaign & {
   user_id?: string
@@ -256,7 +260,7 @@ export default function App() {
       localStorage.setItem(TOKEN_KEY, data.token)
       setToken(data.token)
       setUser(data.user)
-      setTab(data.user?.is_admin ? 'admin' : 'campaigns')
+      setTab(userIsAdmin(data.user) ? 'admin' : 'campaigns')
       setAuthForm({ name: '', email: '', password: '', otp: '', confirm: '', role: 'user' })
     } catch (err: any) {
       setAuthError(err.message || 'Authentication failed')
@@ -276,7 +280,10 @@ export default function App() {
           const response = await fetch(`${API}/auth/me`, { headers: authHeaders(token, false) })
           if (!response.ok) throw new Error('Session expired')
           const me = await response.json()
-          if (!cancelled) setUser(me)
+          if (!cancelled) {
+            setUser(me)
+            if (userIsAdmin(me)) setTab('admin')
+          }
         } catch {
           if (!cancelled) logout()
         } finally {
@@ -642,25 +649,27 @@ export default function App() {
   }
 
   const selectedCampaign = campaigns.find(c => c.id === selected)
+  const isAdmin = userIsAdmin(user)
   return <div className="shell">
     <aside className="sidebar"><div className="brand"><div className="brandIcon"><Activity size={20} /></div><div><b>LeadPilot</b><small>LEAD INTELLIGENCE</small></div></div>
-      <div className="navLabel">WORKSPACE</div>
-      <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={() => setTab('campaigns')}><LayoutDashboard size={17} /> Campaigns</button>
-      <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={showAllLeads}><Users size={17} /> All leads</button>
-      {user.is_admin && <>
+      {isAdmin ? <>
         <div className="navLabel">ADMINISTRATION</div>
         <button className={`nav ${tab === 'admin' ? 'active' : ''}`} onClick={() => setTab('admin')}><ShieldCheck size={17} /> Admin dashboard</button>
+      </> : <>
+        <div className="navLabel">WORKSPACE</div>
+        <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={() => setTab('campaigns')}><LayoutDashboard size={17} /> Campaigns</button>
+        <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={showAllLeads}><Users size={17} /> All leads</button>
       </>}
       <div className="sidebarBottom">
-        <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}</b><small>{user.email}</small></div></div>
+        <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}{isAdmin ? ' · Admin' : ''}</b><small>{user.email}</small></div></div>
         <button type="button" className="nav logoutNav" onClick={logout}><LogOut size={17} /> Sign out</button>
         <small className="muted">LeadPilot · {Math.round((config.lead_submit_timeout_seconds || 300) / 60)} min / lead</small>
       </div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="eyebrow">{tab === 'admin' ? 'ADMINISTRATION' : 'LEAD GENERATION'}</span><h1>{tab === 'campaigns' ? 'Campaign workspace' : tab === 'admin' ? 'Admin dashboard' : 'Lead directory'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button><button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button></div></header>
+      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : 'LEAD GENERATION'}</span><h1>{isAdmin ? 'Admin dashboard' : tab === 'campaigns' ? 'Campaign workspace' : 'Lead directory'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}</div></header>
       {error && <div className="error">{error}</div>}
-      {tab === 'admin' && user.is_admin ? <AdminDashboard token={token} onUnauthorized={logout} /> : <>
+      {isAdmin ? <AdminDashboard token={token} onUnauthorized={logout} /> : <>
       <section className="stats"><div className="stat"><span>Campaigns</span><strong>{campaigns.length}</strong><small><LayoutDashboard size={14} /> Your campaigns</small></div><div className="stat"><span>Leads saved</span><strong>{allLeads}</strong><small><Users size={14} /> Across campaigns</small></div><div className="stat"><span>Active campaigns</span><strong>{campaigns.filter(c => ['running', 'queued', 'processing_submissions'].includes(c.status)).length}</strong><small><Activity size={14} /> Processing now</small></div><div className="stat"><span>Provider status</span><strong className="providerValue">{health?.providers?.apify ? 'Apify' : 'Not configured'}</strong><small><Globe2 size={14} /> API credentials</small></div></section>
       {tab === 'campaigns' ? <section className="panel campaignListPanel">
         <div className="panelHead"><div><h2>Campaigns</h2><p>Only campaigns you created appear here.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>

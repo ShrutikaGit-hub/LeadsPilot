@@ -10,11 +10,15 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
+from . import config as app_config
 from .config import (
-    ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD, ADMIN_USER_ID,
+    ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD,
     JWT_EXPIRE_HOURS, JWT_SECRET,
 )
 from .db import users
+
+# Keep a hard fallback so admin sessions still work if config is partially edited.
+ADMIN_USER_ID = getattr(app_config, "ADMIN_USER_ID", "env-admin") or "env-admin"
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -113,7 +117,14 @@ def decode_token(token: str) -> dict:
 
 
 def is_admin(doc: dict) -> bool:
-    return doc.get("role") == "admin"
+    if not doc:
+        return False
+    if doc.get("role") == "admin":
+        return True
+    if str(doc.get("_id", "")) == ADMIN_USER_ID:
+        return True
+    email = (doc.get("email") or "").lower()
+    return bool(ADMIN_EMAIL and email == ADMIN_EMAIL and doc.get("role") == "admin")
 
 
 def serialize_user(doc: dict) -> dict:
@@ -121,6 +132,7 @@ def serialize_user(doc: dict) -> dict:
         "id": str(doc.get("_id", "")),
         "name": doc.get("name", ""),
         "email": doc.get("email", ""),
+        "role": "admin" if is_admin(doc) else "user",
         "is_admin": is_admin(doc),
         "created_at": doc.get("created_at").isoformat() if hasattr(doc.get("created_at"), "isoformat") else doc.get("created_at"),
     }
@@ -136,12 +148,13 @@ def get_current_user(
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
 
-    if payload.get("role") == "admin" and user_id == ADMIN_USER_ID:
-        if not admin_configured():
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin login is not configured.")
-        # Require the token email to still match the .env admin email.
-        if (payload.get("email") or "").lower() != ADMIN_EMAIL:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin session is no longer valid.")
+    token_email = (payload.get("email") or "").lower()
+    token_role = payload.get("role")
+    # Env-admin sessions are never loaded from MongoDB.
+    if admin_configured() and (
+        user_id == ADMIN_USER_ID
+        or (token_role == "admin" and token_email == ADMIN_EMAIL)
+    ):
         return admin_user_doc()
 
     user = users.find_one({"_id": user_id})
