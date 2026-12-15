@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
 import { Activity, Building2, CircleHelp, Download, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
 
-const API = '/leadpilot/api'
+const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
 const DEFAULT_COUNTRY_CODE = 'IN'
 const DEFAULT_STATE_CODE = 'MH'
