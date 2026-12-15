@@ -62,7 +62,7 @@ Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM
 
 ## Admin dashboard
 
-Add admin emails to `ADMIN_EMAILS` (comma-separated) in `backend/.env` and restart the backend. Those users see an **Admin dashboard** item in the sidebar with totals across the whole system, a list of every user, and every campaign with its owner. Admins can filter by user, search campaigns, open any campaign's leads, and export Excel files for one campaign, one user, or everyone. All `/api/admin/*` endpoints return 403 for non-admins.
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `backend/.env`, restart the backend, then on the sign-in page choose **Role = Admin** and enter those credentials. Admins see an **Admin dashboard** item in the sidebar with totals across the whole system, a list of every user, and every campaign with its owner. Admins can filter by user, search campaigns, open any campaign's leads, and export Excel files for one campaign, one user, or everyone. All `/api/admin/*` endpoints return 403 for non-admins. Change the admin password by editing `ADMIN_PASSWORD` in `.env` (forgot-password OTP is for regular users only).
 
 ## Contact form submission
 

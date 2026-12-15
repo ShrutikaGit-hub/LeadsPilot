@@ -888,15 +888,18 @@ a:hover {
     color: #4f6159;
 }
 
-.authCard input {
+.authCard input,
+.authCard select {
     border: 1px solid #d7e3dc;
     border-radius: 10px;
     padding: 11px 12px;
     font: 500 14px inherit;
     color: #1d2926;
+    background: white;
 }
 
-.authCard input:focus {
+.authCard input:focus,
+.authCard select:focus {
     outline: 2px solid #b7ebd4;
     border-color: #16845c;
 }

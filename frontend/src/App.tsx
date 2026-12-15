@@ -107,7 +107,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authChecking, setAuthChecking] = useState(!!localStorage.getItem(TOKEN_KEY))
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot' | 'reset'>('login')
-  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', otp: '', confirm: '' })
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', otp: '', confirm: '', role: 'user' as 'user' | 'admin' })
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState('')
   const [authInfo, setAuthInfo] = useState('')
@@ -237,7 +237,7 @@ export default function App() {
     try {
       const endpoint = authMode === 'login' ? '/auth/login' : '/auth/register'
       const body = authMode === 'login'
-        ? { email: authForm.email, password: authForm.password }
+        ? { email: authForm.email, password: authForm.password, role: authForm.role }
         : { name: authForm.name, email: authForm.email, password: authForm.password }
       const response = await fetch(`${API}${endpoint}`, {
         method: 'POST',
@@ -249,7 +249,8 @@ export default function App() {
       localStorage.setItem(TOKEN_KEY, data.token)
       setToken(data.token)
       setUser(data.user)
-      setAuthForm({ name: '', email: '', password: '', otp: '', confirm: '' })
+      setTab(data.user?.is_admin ? 'admin' : 'campaigns')
+      setAuthForm({ name: '', email: '', password: '', otp: '', confirm: '', role: 'user' })
     } catch (err: any) {
       setAuthError(err.message || 'Authentication failed')
     } finally {
@@ -574,8 +575,18 @@ export default function App() {
           <p className="authSub">{
             authMode === 'forgot' ? 'Enter your account email and we will send you a 6-digit code.'
               : authMode === 'reset' ? 'Enter the code from your email and choose a new password.'
-                : 'Access your own campaigns, leads, and Excel exports.'
+                : authMode === 'login' && authForm.role === 'admin'
+                  ? 'Sign in with the admin credentials from backend/.env.'
+                  : 'Access your own campaigns, leads, and Excel exports.'
           }</p>
+          {authMode === 'login' && (
+            <label>Role
+              <select value={authForm.role} onChange={e => setAuthForm({ ...authForm, role: e.target.value as 'user' | 'admin' })}>
+                <option value="user">User</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+          )}
           {authMode === 'register' && (
             <label>Full name
               <input required minLength={2} value={authForm.name} onChange={e => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Your name" />
@@ -599,7 +610,7 @@ export default function App() {
               <input required minLength={6} type="password" autoComplete="new-password" value={authForm.confirm} onChange={e => setAuthForm({ ...authForm, confirm: e.target.value })} placeholder="Repeat new password" />
             </label>
           )}
-          {authMode === 'login' && (
+          {authMode === 'login' && authForm.role === 'user' && (
             <button type="button" className="linkBtn forgotLink" onClick={() => switchAuthMode('forgot')}>Forgot password?</button>
           )}
           {authInfo && <div className="success">{authInfo}</div>}
@@ -611,13 +622,13 @@ export default function App() {
           {authMode === 'reset' && (
             <button type="button" className="linkBtn" disabled={authLoading} onClick={requestResetCode}>Didn't get a code? Resend</button>
           )}
-          {authMode === 'login' || authMode === 'register' ? (
-            <button type="button" className="linkBtn" onClick={() => switchAuthMode(authMode === 'login' ? 'register' : 'login')}>
-              {authMode === 'login' ? 'Need an account? Register' : 'Already registered? Sign in'}
-            </button>
-          ) : (
+          {authMode === 'login' && authForm.role === 'user' ? (
+            <button type="button" className="linkBtn" onClick={() => switchAuthMode('register')}>Need an account? Register</button>
+          ) : authMode === 'register' ? (
+            <button type="button" className="linkBtn" onClick={() => switchAuthMode('login')}>Already registered? Sign in</button>
+          ) : authMode !== 'login' ? (
             <button type="button" className="linkBtn" onClick={() => switchAuthMode('login')}>Back to sign in</button>
-          )}
+          ) : null}
         </form>
       </div>
     )

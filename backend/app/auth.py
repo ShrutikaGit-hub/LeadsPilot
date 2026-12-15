@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 import bcrypt
 import jwt
@@ -10,7 +10,10 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
-from .config import ADMIN_EMAILS, JWT_EXPIRE_HOURS, JWT_SECRET
+from .config import (
+    ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD, ADMIN_USER_ID,
+    JWT_EXPIRE_HOURS, JWT_SECRET,
+)
 from .db import users
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -25,6 +28,7 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+    role: Literal["user", "admin"] = "user"
 
 
 class ForgotPasswordIn(BaseModel):
@@ -60,10 +64,34 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, email: str) -> str:
+def admin_configured() -> bool:
+    return bool(ADMIN_EMAIL and ADMIN_PASSWORD)
+
+
+def verify_admin_credentials(email: str, password: str) -> bool:
+    if not admin_configured():
+        return False
+    return (
+        hmac.compare_digest(email.strip().lower(), ADMIN_EMAIL)
+        and hmac.compare_digest(password, ADMIN_PASSWORD)
+    )
+
+
+def admin_user_doc() -> dict:
+    return {
+        "_id": ADMIN_USER_ID,
+        "name": ADMIN_NAME,
+        "email": ADMIN_EMAIL,
+        "role": "admin",
+        "created_at": None,
+    }
+
+
+def create_access_token(user_id: str, email: str, role: str = "user") -> str:
     payload = {
         "sub": user_id,
         "email": email,
+        "role": role,
         "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS),
         "iat": datetime.now(timezone.utc),
     }
@@ -80,7 +108,7 @@ def decode_token(token: str) -> dict:
 
 
 def is_admin(doc: dict) -> bool:
-    return doc.get("role") == "admin" or (doc.get("email") or "").lower() in ADMIN_EMAILS
+    return doc.get("role") == "admin"
 
 
 def serialize_user(doc: dict) -> dict:
@@ -102,6 +130,15 @@ def get_current_user(
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
+
+    if payload.get("role") == "admin" and user_id == ADMIN_USER_ID:
+        if not admin_configured():
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin login is not configured.")
+        # Require the token email to still match the .env admin email.
+        if (payload.get("email") or "").lower() != ADMIN_EMAIL:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin session is no longer valid.")
+        return admin_user_doc()
+
     user = users.find_one({"_id": user_id})
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")

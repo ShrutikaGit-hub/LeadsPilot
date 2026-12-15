@@ -64,10 +64,11 @@ APIFY_MAX_WAIT_SECONDS = int(os.getenv("APIFY_MAX_WAIT_SECONDS", "1800"))
 JWT_SECRET = os.getenv("JWT_SECRET", "leadpilot-dev-secret-change-me")
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
 
-# Users whose email is listed here get access to the admin dashboard.
-ADMIN_EMAILS = {
-    x.strip().lower() for x in os.getenv("ADMIN_EMAILS", "").split(",") if x.strip()
-}
+# Fixed admin login credentials (sign in with role=admin on the login page).
+ADMIN_EMAIL = (os.getenv("ADMIN_EMAIL", "") or "").strip().lower()
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+ADMIN_NAME = (os.getenv("ADMIN_NAME", "Admin") or "Admin").strip()
+ADMIN_USER_ID = "env-admin"
 
 # Password reset OTP
 PASSWORD_RESET_OTP_MINUTES = int(os.getenv("PASSWORD_RESET_OTP_MINUTES", "10"))

@@ -21,6 +21,7 @@ from .config import (
     APIFY_API_TOKEN, APIFY_ACTOR_ID,
     REDIS_URL, GEMINI_API_KEY, LEAD_SUBMIT_TIMEOUT_SECONDS,
     PASSWORD_RESET_OTP_MINUTES, PASSWORD_RESET_MAX_ATTEMPTS, PASSWORD_RESET_RESEND_SECONDS,
+    ADMIN_EMAIL, ADMIN_USER_ID,
 )
 from .mailer import send_password_reset_otp
 from .categories import load_category_tree, find_subcategory, default_search_query
@@ -30,6 +31,7 @@ from .auth import (
     RegisterIn, LoginIn, ForgotPasswordIn, ResetPasswordIn,
     get_current_user, get_admin_user, hash_password, verify_password,
     create_access_token, serialize_user, generate_otp, hash_otp, otp_matches,
+    verify_admin_credentials, admin_configured, admin_user_doc,
 )
 
 # Leads for websites without a contact form are kept for de-duplication but not shown.
@@ -118,17 +120,28 @@ def register(payload: RegisterIn):
         raise HTTPException(400, "An account with this email already exists.")
     except ServerSelectionTimeoutError as exc:
         raise HTTPException(503, f"MongoDB unavailable: {exc}")
-    token = create_access_token(user_id, email)
+    token = create_access_token(user_id, email, role="user")
     return {"token": token, "user": serialize_user(doc)}
 
 
 @app.post("/api/auth/login")
 def login(payload: LoginIn):
     email = payload.email.strip().lower()
+    role = (payload.role or "user").lower()
+
+    if role == "admin":
+        if not admin_configured():
+            raise HTTPException(503, "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env.")
+        if not verify_admin_credentials(email, payload.password):
+            raise HTTPException(401, "Invalid admin email or password.")
+        admin = admin_user_doc()
+        token = create_access_token(ADMIN_USER_ID, ADMIN_EMAIL, role="admin")
+        return {"token": token, "user": serialize_user(admin)}
+
     user = users.find_one({"email": email})
     if not user or not verify_password(payload.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid email or password.")
-    token = create_access_token(str(user["_id"]), email)
+    token = create_access_token(str(user["_id"]), email, role="user")
     return {"token": token, "user": serialize_user(user)}
 
 
@@ -143,6 +156,9 @@ FORGOT_PASSWORD_MESSAGE = "If an account exists for this email, a 6-digit code h
 @app.post("/api/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordIn):
     email = payload.email.strip().lower()
+    # Env-based admin accounts cannot reset via OTP; change ADMIN_PASSWORD in .env instead.
+    if admin_configured() and email == ADMIN_EMAIL:
+        raise HTTPException(400, "Admin password must be changed in backend/.env (ADMIN_PASSWORD).")
     user = users.find_one({"email": email})
     if not user:
         return {"message": FORGOT_PASSWORD_MESSAGE}
