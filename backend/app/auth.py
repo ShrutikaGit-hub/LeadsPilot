@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -7,7 +10,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
-from .config import JWT_EXPIRE_HOURS, JWT_SECRET
+from .config import ADMIN_EMAILS, JWT_EXPIRE_HOURS, JWT_SECRET
 from .db import users
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -22,6 +25,28 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordIn(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+def generate_otp() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp(email: str, otp: str) -> str:
+    return hmac.new(JWT_SECRET.encode("utf-8"), f"{email}:{otp}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def otp_matches(email: str, otp: str, otp_hash: str) -> bool:
+    return hmac.compare_digest(hash_otp(email, otp), otp_hash or "")
 
 
 def hash_password(password: str) -> str:
@@ -54,11 +79,16 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
 
 
+def is_admin(doc: dict) -> bool:
+    return doc.get("role") == "admin" or (doc.get("email") or "").lower() in ADMIN_EMAILS
+
+
 def serialize_user(doc: dict) -> dict:
     return {
         "id": str(doc.get("_id", "")),
         "name": doc.get("name", ""),
         "email": doc.get("email", ""),
+        "is_admin": is_admin(doc),
         "created_at": doc.get("created_at").isoformat() if hasattr(doc.get("created_at"), "isoformat") else doc.get("created_at"),
     }
 
@@ -75,4 +105,17 @@ def get_current_user(
     user = users.find_one({"_id": user_id})
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")
+    issued_at = payload.get("iat")
+    changed_at = user.get("password_changed_at")
+    if issued_at and changed_at:
+        if changed_at.tzinfo is None:
+            changed_at = changed_at.replace(tzinfo=timezone.utc)
+        if int(issued_at) < int(changed_at.timestamp()):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Password was changed. Please sign in again.")
+    return user
+
+
+def get_admin_user(user: dict = Depends(get_current_user)) -> dict:
+    if not is_admin(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
     return user

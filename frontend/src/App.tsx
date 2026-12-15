@@ -2,13 +2,23 @@ import { useEffect, useMemo, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
 import { Activity, Building2, CircleHelp, Download, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
 
-const API = '/leadpilot/api'
+const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
 const DEFAULT_COUNTRY_CODE = 'IN'
 const DEFAULT_STATE_CODE = 'MH'
 const DEFAULT_CITY_NAME = 'Pune'
 
-type User = { id: string; name: string; email: string }
+type User = { id: string; name: string; email: string; is_admin?: boolean }
+type AdminUser = User & { campaigns: number; leads_saved: number; created_at?: string; last_campaign_at?: string }
+type AdminCampaign = Campaign & {
+  user_id?: string
+  owner_name?: string
+  owner_email?: string
+  sender_name?: string
+  sender_email?: string
+  sender_company?: string
+}
+type AdminStats = { users: number; campaigns: number; active_campaigns: number; leads_saved: number }
 type Campaign = {
   id: string
   authorized_outreach?: boolean
@@ -96,10 +106,11 @@ export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '')
   const [user, setUser] = useState<User | null>(null)
   const [authChecking, setAuthChecking] = useState(!!localStorage.getItem(TOKEN_KEY))
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
-  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' })
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot' | 'reset'>('login')
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', otp: '', confirm: '' })
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState('')
+  const [authInfo, setAuthInfo] = useState('')
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [leads, setLeads] = useState<Lead[]>([])
@@ -144,7 +155,7 @@ export default function App() {
     message_template: '',
   }
   const [form, setForm] = useState(initialForm)
-  const [tab, setTab] = useState<'campaigns' | 'leads'>('campaigns')
+  const [tab, setTab] = useState<'campaigns' | 'leads' | 'admin'>('campaigns')
 
   const selectedCategory = categories.find(c => c.id === form.category) || categories[0]
   const subcategories = selectedCategory?.subcategories || []
@@ -157,11 +168,71 @@ export default function App() {
     setLeads([])
     setSelected('')
     setError('')
+    setTab('campaigns')
+  }
+
+  function switchAuthMode(mode: typeof authMode) {
+    setAuthMode(mode)
+    setAuthError('')
+    setAuthInfo('')
+    setAuthForm(current => ({ ...current, password: '', otp: '', confirm: '' }))
+  }
+
+  async function postAuth(endpoint: string, body: object) {
+    const response = await fetch(`${API}${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const detail = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail
+      throw new Error(typeof detail === 'string' ? detail : 'Request failed')
+    }
+    return data
+  }
+
+  async function requestResetCode() {
+    setAuthError('')
+    setAuthInfo('')
+    setAuthLoading(true)
+    try {
+      const data = await postAuth('/auth/forgot-password', { email: authForm.email })
+      setAuthMode('reset')
+      setAuthInfo(data.message || 'A 6-digit code has been sent to your email.')
+    } catch (err: any) {
+      setAuthError(err.message || 'Could not send reset code')
+    } finally {
+      setAuthLoading(false)
+    }
   }
 
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault()
+    if (authMode === 'forgot') return requestResetCode()
+    if (authMode === 'reset') {
+      setAuthError('')
+      setAuthInfo('')
+      if (authForm.password !== authForm.confirm) {
+        setAuthError('Passwords do not match.')
+        return
+      }
+      setAuthLoading(true)
+      try {
+        const data = await postAuth('/auth/reset-password', {
+          email: authForm.email, otp: authForm.otp.trim(), new_password: authForm.password,
+        })
+        switchAuthMode('login')
+        setAuthInfo(data.message || 'Password updated. Please sign in.')
+      } catch (err: any) {
+        setAuthError(err.message || 'Could not reset password')
+      } finally {
+        setAuthLoading(false)
+      }
+      return
+    }
     setAuthError('')
+    setAuthInfo('')
     setAuthLoading(true)
     try {
       const endpoint = authMode === 'login' ? '/auth/login' : '/auth/register'
@@ -178,7 +249,7 @@ export default function App() {
       localStorage.setItem(TOKEN_KEY, data.token)
       setToken(data.token)
       setUser(data.user)
-      setAuthForm({ name: '', email: '', password: '' })
+      setAuthForm({ name: '', email: '', password: '', otp: '', confirm: '' })
     } catch (err: any) {
       setAuthError(err.message || 'Authentication failed')
     } finally {
@@ -499,27 +570,54 @@ export default function App() {
             <div className="brandIcon"><Activity size={20} /></div>
             <div><b>LeadPilot</b><small>YOUR CAMPAIGN DASHBOARD</small></div>
           </div>
-          <h1>{authMode === 'login' ? 'Sign in' : 'Create account'}</h1>
-          <p className="authSub">Access your own campaigns, leads, and Excel exports.</p>
+          <h1>{{ login: 'Sign in', register: 'Create account', forgot: 'Forgot password', reset: 'Reset password' }[authMode]}</h1>
+          <p className="authSub">{
+            authMode === 'forgot' ? 'Enter your account email and we will send you a 6-digit code.'
+              : authMode === 'reset' ? 'Enter the code from your email and choose a new password.'
+                : 'Access your own campaigns, leads, and Excel exports.'
+          }</p>
           {authMode === 'register' && (
             <label>Full name
               <input required minLength={2} value={authForm.name} onChange={e => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Your name" />
             </label>
           )}
           <label>Email
-            <input required type="email" value={authForm.email} onChange={e => setAuthForm({ ...authForm, email: e.target.value })} placeholder="you@company.com" />
+            <input required type="email" readOnly={authMode === 'reset'} value={authForm.email} onChange={e => setAuthForm({ ...authForm, email: e.target.value })} placeholder="you@company.com" />
           </label>
-          <label>Password
-            <input required minLength={6} type="password" value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })} placeholder="At least 6 characters" />
-          </label>
+          {authMode === 'reset' && (
+            <label>Verification code
+              <input required inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} value={authForm.otp} onChange={e => setAuthForm({ ...authForm, otp: e.target.value.replace(/\D/g, '') })} placeholder="6-digit code" />
+            </label>
+          )}
+          {authMode !== 'forgot' && (
+            <label>{authMode === 'reset' ? 'New password' : 'Password'}
+              <input required minLength={6} type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })} placeholder="At least 6 characters" />
+            </label>
+          )}
+          {authMode === 'reset' && (
+            <label>Confirm new password
+              <input required minLength={6} type="password" autoComplete="new-password" value={authForm.confirm} onChange={e => setAuthForm({ ...authForm, confirm: e.target.value })} placeholder="Repeat new password" />
+            </label>
+          )}
+          {authMode === 'login' && (
+            <button type="button" className="linkBtn forgotLink" onClick={() => switchAuthMode('forgot')}>Forgot password?</button>
+          )}
+          {authInfo && <div className="success">{authInfo}</div>}
           {authError && <div className="error">{authError}</div>}
           <button className="primary full" disabled={authLoading}>
             {authLoading ? <LoaderCircle className="spin" size={17} /> : null}
-            {authLoading ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Register'}
+            {authLoading ? 'Please wait…' : { login: 'Sign in', register: 'Register', forgot: 'Send code', reset: 'Reset password' }[authMode]}
           </button>
-          <button type="button" className="linkBtn" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError('') }}>
-            {authMode === 'login' ? 'Need an account? Register' : 'Already registered? Sign in'}
-          </button>
+          {authMode === 'reset' && (
+            <button type="button" className="linkBtn" disabled={authLoading} onClick={requestResetCode}>Didn't get a code? Resend</button>
+          )}
+          {authMode === 'login' || authMode === 'register' ? (
+            <button type="button" className="linkBtn" onClick={() => switchAuthMode(authMode === 'login' ? 'register' : 'login')}>
+              {authMode === 'login' ? 'Need an account? Register' : 'Already registered? Sign in'}
+            </button>
+          ) : (
+            <button type="button" className="linkBtn" onClick={() => switchAuthMode('login')}>Back to sign in</button>
+          )}
         </form>
       </div>
     )
@@ -531,6 +629,10 @@ export default function App() {
       <div className="navLabel">WORKSPACE</div>
       <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={() => setTab('campaigns')}><LayoutDashboard size={17} /> Campaigns</button>
       <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={showAllLeads}><Users size={17} /> All leads</button>
+      {user.is_admin && <>
+        <div className="navLabel">ADMINISTRATION</div>
+        <button className={`nav ${tab === 'admin' ? 'active' : ''}`} onClick={() => setTab('admin')}><ShieldCheck size={17} /> Admin dashboard</button>
+      </>}
       <div className="sidebarBottom">
         <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}</b><small>{user.email}</small></div></div>
         <button type="button" className="nav logoutNav" onClick={logout}><LogOut size={17} /> Sign out</button>
@@ -538,8 +640,9 @@ export default function App() {
       </div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="eyebrow">LEAD GENERATION</span><h1>{tab === 'campaigns' ? 'Campaign workspace' : 'Lead directory'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button><button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button></div></header>
+      <header className="topbar"><div><span className="eyebrow">{tab === 'admin' ? 'ADMINISTRATION' : 'LEAD GENERATION'}</span><h1>{tab === 'campaigns' ? 'Campaign workspace' : tab === 'admin' ? 'Admin dashboard' : 'Lead directory'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button><button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button></div></header>
       {error && <div className="error">{error}</div>}
+      {tab === 'admin' && user.is_admin ? <AdminDashboard token={token} onUnauthorized={logout} /> : <>
       <section className="stats"><div className="stat"><span>Campaigns</span><strong>{campaigns.length}</strong><small><LayoutDashboard size={14} /> Your campaigns</small></div><div className="stat"><span>Leads saved</span><strong>{allLeads}</strong><small><Users size={14} /> Across campaigns</small></div><div className="stat"><span>Active campaigns</span><strong>{campaigns.filter(c => ['running', 'queued', 'processing_submissions'].includes(c.status)).length}</strong><small><Activity size={14} /> Processing now</small></div><div className="stat"><span>Provider status</span><strong className="providerValue">{health?.providers?.apify ? 'Apify' : 'Not configured'}</strong><small><Globe2 size={14} /> API credentials</small></div></section>
       {tab === 'campaigns' ? <section className="panel campaignListPanel">
         <div className="panelHead"><div><h2>Campaigns</h2><p>Only campaigns you created appear here.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
@@ -566,6 +669,7 @@ export default function App() {
           {selectedCampaign ? <LeadTable leads={leads} /> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
         </section>
       </div>}
+      </>}
       <footer><CircleHelp size={14} /> LeadPilot collects publicly available business information. Each lead submit has a {Math.round((config.lead_submit_timeout_seconds || 300) / 60)}-minute timeout.</footer>
     </main>
     {showForm && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) setShowForm(false) }}><form className="modal" onSubmit={create}><div className="modalHead"><div><span className="eyebrow">NEW WORKFLOW</span><h2>Create campaign</h2></div><button type="button" className="close" onClick={() => setShowForm(false)}>×</button></div>
@@ -632,6 +736,188 @@ export default function App() {
       <button className="primary full" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Plus size={17} />} {loading ? 'Starting campaign' : 'Start campaign'}</button>
     </form></div>}
   </div>
+}
+
+function formatDate(value?: string) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
+}
+
+function AdminDashboard({ token, onUnauthorized }: { token: string; onUnauthorized: () => void }) {
+  const [view, setView] = useState<'campaigns' | 'users'>('campaigns')
+  const [stats, setStats] = useState<AdminStats | null>(null)
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
+  const [adminCampaigns, setAdminCampaigns] = useState<AdminCampaign[]>([])
+  const [userFilter, setUserFilter] = useState('')
+  const [search, setSearch] = useState('')
+  const [selectedId, setSelectedId] = useState('')
+  const [campaignLeads, setCampaignLeads] = useState<Lead[]>([])
+  const [loading, setLoading] = useState(false)
+  const [adminError, setAdminError] = useState('')
+
+  async function adminGet(path: string) {
+    const response = await fetch(`${API}/admin${path}`, { headers: authHeaders(token, false) })
+    if (response.status === 401) {
+      onUnauthorized()
+      throw new Error('Session expired')
+    }
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Admin request failed')
+    return data
+  }
+
+  async function loadOverview() {
+    try {
+      const [s, u] = await Promise.all([adminGet('/stats'), adminGet('/users')])
+      setStats(s)
+      setAdminUsers(u)
+    } catch (e: any) {
+      setAdminError(e.message)
+    }
+  }
+
+  async function loadCampaigns() {
+    setLoading(true)
+    try {
+      const params = new URLSearchParams()
+      if (userFilter) params.set('user_id', userFilter)
+      if (search.trim()) params.set('q', search.trim())
+      const list: AdminCampaign[] = await adminGet(`/campaigns?${params}`)
+      setAdminCampaigns(list)
+      if (selectedId && !list.some(c => c.id === selectedId)) setSelectedId('')
+      setAdminError('')
+    } catch (e: any) {
+      setAdminError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { loadOverview() }, [])
+  useEffect(() => {
+    const timer = setTimeout(loadCampaigns, 250)
+    return () => clearTimeout(timer)
+  }, [userFilter, search])
+
+  useEffect(() => {
+    if (!selectedId) {
+      setCampaignLeads([])
+      return
+    }
+    let cancelled = false
+      ; (async () => {
+        try {
+          const list = await adminGet(`/campaigns/${selectedId}/leads`)
+          if (!cancelled) setCampaignLeads(list)
+        } catch (e: any) {
+          if (!cancelled) setAdminError(e.message)
+        }
+      })()
+    return () => { cancelled = true }
+  }, [selectedId])
+
+  async function download(path: string, filename: string) {
+    try {
+      const response = await fetch(`${API}/admin${path}`, { headers: authHeaders(token, false) })
+      if (!response.ok) throw new Error('Could not export Excel file')
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch (e: any) {
+      setAdminError(e.message || 'Excel export failed')
+    }
+  }
+
+  function refresh() {
+    loadOverview()
+    loadCampaigns()
+  }
+
+  function showUserCampaigns(userId: string) {
+    setUserFilter(userId)
+    setSelectedId('')
+    setView('campaigns')
+  }
+
+  const selectedCampaign = adminCampaigns.find(c => c.id === selectedId)
+  const filteredUser = adminUsers.find(u => u.id === userFilter)
+
+  return <>
+    {adminError && <div className="error">{adminError}</div>}
+    <section className="stats">
+      <div className="stat"><span>Users</span><strong>{stats?.users ?? '—'}</strong><small><Users size={14} /> Registered accounts</small></div>
+      <div className="stat"><span>Campaigns</span><strong>{stats?.campaigns ?? '—'}</strong><small><LayoutDashboard size={14} /> All users</small></div>
+      <div className="stat"><span>Active campaigns</span><strong>{stats?.active_campaigns ?? '—'}</strong><small><Activity size={14} /> Processing now</small></div>
+      <div className="stat"><span>Leads saved</span><strong>{stats?.leads_saved ?? '—'}</strong><small><Building2 size={14} /> Across all users</small></div>
+    </section>
+    <div className="adminTabs">
+      <button type="button" className={`secondary ${view === 'campaigns' ? 'activeTab' : ''}`} onClick={() => setView('campaigns')}><LayoutDashboard size={15} /> All campaigns</button>
+      <button type="button" className={`secondary ${view === 'users' ? 'activeTab' : ''}`} onClick={() => setView('users')}><Users size={15} /> Users</button>
+      <button type="button" className="secondary" onClick={refresh}><RefreshCw size={15} /> Refresh</button>
+    </div>
+    {view === 'users' ? <section className="panel">
+      <div className="panelHead"><div><h2>Users</h2><p>{adminUsers.length} registered accounts.</p></div></div>
+      <div className="tableWrap">
+        <table>
+          <thead><tr><th>NAME</th><th>EMAIL</th><th>ROLE</th><th>CAMPAIGNS</th><th>LEADS SAVED</th><th>JOINED</th><th>LAST CAMPAIGN</th><th></th></tr></thead>
+          <tbody>
+            {adminUsers.map(u => <tr key={u.id}>
+              <td><b>{u.name}</b></td>
+              <td>{u.email}</td>
+              <td><span className={`pill ${u.is_admin ? 'completed' : 'queued'}`}>{u.is_admin ? 'admin' : 'user'}</span></td>
+              <td>{u.campaigns}</td>
+              <td>{u.leads_saved}</td>
+              <td>{formatDate(u.created_at)}</td>
+              <td>{formatDate(u.last_campaign_at)}</td>
+              <td><button type="button" className="secondary" disabled={!u.campaigns} onClick={() => showUserCampaigns(u.id)}>View campaigns →</button></td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+    </section> : <div className="campaignWorkspace">
+      <section className="panel campaignListPanel">
+        <div className="panelHead"><div><h2>All campaigns</h2><p>{filteredUser ? `Campaigns by ${filteredUser.name}` : 'Campaigns from every user.'} · {adminCampaigns.length} shown</p></div>
+          <button className="secondary" onClick={() => download(`/leads/export.xlsx${userFilter ? `?user_id=${encodeURIComponent(userFilter)}` : ''}`, 'leadpilot-admin-leads.xlsx')}><Download size={15} /> Export</button>
+        </div>
+        <div className="adminFilters">
+          <select value={userFilter} onChange={e => { setUserFilter(e.target.value); setSelectedId('') }}>
+            <option value="">All users</option>
+            {adminUsers.map(u => <option key={u.id} value={u.id}>{u.name} ({u.email})</option>)}
+          </select>
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, category, city…" />
+        </div>
+        {loading && !adminCampaigns.length ? <div className="empty compact"><LoaderCircle className="spin" size={22} /></div>
+          : adminCampaigns.length === 0 ? <div className="empty compact"><h3>No campaigns found</h3><p>Try a different user or search.</p></div>
+            : <div className="campaignItems">{adminCampaigns.map(c => <button type="button" key={c.id} onClick={() => setSelectedId(c.id)} className={`campaignItem ${selectedId === c.id ? 'selected' : ''}`}>
+              <span className="campaignItemTop"><b>{c.name}</b><span className={`pill ${c.status}`}>{c.status}</span></span>
+              <small>{campaignCategoryLabel(c)} · {campaignLocationLabel(c)}</small>
+              <small className="sub">Owner: {c.owner_name || 'Unknown'}{c.owner_email ? ` · ${c.owner_email}` : ''} · {formatDate(c.created_at)}</small>
+              <span className="campaignItemBottom"><span>{c.saved || 0} leads</span><span>View leads →</span></span>
+              {c.error && <small className="errorText">{c.error}</small>}
+            </button>)}</div>}
+      </section>
+      <section className="panel campaignLeadsPanel">
+        <div className="panelHead"><div><h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2><p>{selectedCampaign ? `${selectedCampaign.owner_name || 'Unknown owner'} · ${campaignCategoryLabel(selectedCampaign)} in ${campaignLocationLabel(selectedCampaign)} · ${campaignLeads.length} leads` : 'Choose a campaign from the left to view its leads.'}</p></div>
+          {selectedCampaign && <button className="secondary" onClick={() => download(`/campaigns/${selectedCampaign.id}/leads/export.xlsx`, 'campaign-leads.xlsx')}><Download size={15} /> Export Excel</button>}
+        </div>
+        {selectedCampaign ? <>
+          <div className="adminCampaignMeta">
+            <span><b>Sender:</b> {selectedCampaign.sender_name || '—'} · {selectedCampaign.sender_email || '—'}</span>
+            <span><b>Company:</b> {selectedCampaign.sender_company || '—'}</span>
+            <span><b>Search:</b> {selectedCampaign.query}</span>
+            <span><b>Limit:</b> {selectedCampaign.limit} · <b>Processed:</b> {selectedCampaign.processed || 0}</span>
+          </div>
+          <LeadTable leads={campaignLeads} />
+        </> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
+      </section>
+    </div>}
+  </>
 }
 
 function submissionStatusLabel(status?: string) {

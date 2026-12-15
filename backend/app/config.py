@@ -64,5 +64,24 @@ APIFY_MAX_WAIT_SECONDS = int(os.getenv("APIFY_MAX_WAIT_SECONDS", "1800"))
 JWT_SECRET = os.getenv("JWT_SECRET", "leadpilot-dev-secret-change-me")
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
 
+# Users whose email is listed here get access to the admin dashboard.
+ADMIN_EMAILS = {
+    x.strip().lower() for x in os.getenv("ADMIN_EMAILS", "").split(",") if x.strip()
+}
+
+# Password reset OTP
+PASSWORD_RESET_OTP_MINUTES = int(os.getenv("PASSWORD_RESET_OTP_MINUTES", "10"))
+PASSWORD_RESET_MAX_ATTEMPTS = int(os.getenv("PASSWORD_RESET_MAX_ATTEMPTS", "5"))
+PASSWORD_RESET_RESEND_SECONDS = int(os.getenv("PASSWORD_RESET_RESEND_SECONDS", "60"))
+
+# Outgoing email (SMTP), used for password reset OTPs.
+SMTP_HOST = os.getenv("SMTP_HOST", "")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "") or SMTP_USERNAME
+# "starttls" (port 587), "ssl" (port 465) or "none".
+SMTP_SECURITY = os.getenv("SMTP_SECURITY", "starttls").lower()
+
 # Per-lead browser submit budget (qualify + AI message + form fill).
 LEAD_SUBMIT_TIMEOUT_SECONDS = int(os.getenv("LEAD_SUBMIT_TIMEOUT_SECONDS", "300"))

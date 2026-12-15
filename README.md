@@ -54,6 +54,16 @@ Set `APIFY_API_TOKEN` and `APIFY_ACTOR_ID`. `APIFY_ACTOR_INPUT_JSON` must match 
 - No websites found: try a more specific query/city or another provider.
 - Website blocks crawling: the app records the error and moves on; it does not attempt to bypass access controls.
 
+## Forgot password (email OTP)
+
+On the sign-in screen, click **Forgot password?**, enter your email, then enter the 6-digit code that was emailed to you along with a new password. Codes expire after `PASSWORD_RESET_OTP_MINUTES` (default 10), allow `PASSWORD_RESET_MAX_ATTEMPTS` wrong guesses (default 5), and can be resent every `PASSWORD_RESET_RESEND_SECONDS` (default 60). Resetting a password signs out every existing session for that account.
+
+Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` and `SMTP_SECURITY` in `backend/.env`. For Gmail, use an App Password (Google Account → Security → App passwords). If `SMTP_HOST` is empty, the code is printed in the backend console so you can test locally.
+
+## Admin dashboard
+
+Add admin emails to `ADMIN_EMAILS` (comma-separated) in `backend/.env` and restart the backend. Those users see an **Admin dashboard** item in the sidebar with totals across the whole system, a list of every user, and every campaign with its owner. Admins can filter by user, search campaigns, open any campaign's leads, and export Excel files for one campaign, one user, or everyone. All `/api/admin/*` endpoints return 403 for non-admins.
+
 ## Contact form submission
 
 In the New Campaign dialog, enable automatic contact-form submission and provide sender name, email, and message template. You can use `{{business_name}}` and `{{city}}` in the message. Start with a small, authorized test campaign. Review `form_submit_status` and `form_submit_message` on each lead. Status `submitted` means the form request was sent and received a non-error HTTP response; it does not guarantee the recipient received or read it. Forms protected by CAPTCHA, anti-bot checks, login, or unsupported JavaScript flows require manual handling.

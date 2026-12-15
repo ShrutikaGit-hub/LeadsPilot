@@ -910,6 +910,71 @@ a:hover {
     padding: 4px 0 0;
 }
 
+.forgotLink {
+    align-self: flex-end;
+    padding: 0;
+    margin-top: -6px;
+}
+
+.linkBtn:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+.success {
+    background: #ecf8f1;
+    border: 1px solid #c9e9d7;
+    color: #1f6e4a;
+    padding: 10px 13px;
+    border-radius: 8px;
+    font-size: 11px;
+}
+
+.adminTabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.adminTabs .activeTab {
+    border-color: #48a982;
+    color: #147a54;
+    background: #f1f8f3;
+}
+
+.adminFilters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.adminFilters input,
+.adminFilters select {
+    width: 100%;
+    border: 1px solid #dfe8e2;
+    border-radius: 8px;
+    padding: 9px 10px;
+    font: 400 12px 'DM Sans';
+    color: #26362d;
+    background: white;
+    outline: none;
+}
+
+.adminFilters input:focus,
+.adminFilters select:focus {
+    border-color: #48a982;
+}
+
+.adminCampaignMeta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    font-size: 11px;
+    color: #53635a;
+    margin-bottom: 12px;
+}
+
 .logoutNav {
     margin-top: 8px;
     width: 100%;
