@@ -1,8 +1,19 @@
 import os
 import json
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+# Always load backend/.env regardless of the process working directory (important on servers).
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(_BACKEND_DIR / ".env", override=False)
+load_dotenv(override=False)
+
+
+def _env_str(key: str, default: str = "") -> str:
+    value = os.getenv(key, default)
+    if value is None:
+        return default
+    return str(value).strip().strip('"').strip("'")
 
 MONGODB_URL = os.getenv("MONGODB_URL", "mongodb://127.0.0.1:27017")
 MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "leadpilot")
@@ -65,9 +76,10 @@ JWT_SECRET = os.getenv("JWT_SECRET", "leadpilot-dev-secret-change-me")
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
 
 # Fixed admin login credentials (sign in with role=admin on the login page).
-ADMIN_EMAIL = (os.getenv("ADMIN_EMAIL", "") or "").strip().lower()
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
-ADMIN_NAME = (os.getenv("ADMIN_NAME", "Admin") or "Admin").strip()
+# These are authenticated from .env only — never looked up in MongoDB.
+ADMIN_EMAIL = _env_str("ADMIN_EMAIL").lower()
+ADMIN_PASSWORD = _env_str("ADMIN_PASSWORD")
+ADMIN_NAME = _env_str("ADMIN_NAME", "Admin") or "Admin"
 ADMIN_USER_ID = "env-admin"
 
 # Password reset OTP

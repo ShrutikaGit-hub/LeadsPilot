@@ -21,7 +21,7 @@ from .config import (
     APIFY_API_TOKEN, APIFY_ACTOR_ID,
     REDIS_URL, GEMINI_API_KEY, LEAD_SUBMIT_TIMEOUT_SECONDS,
     PASSWORD_RESET_OTP_MINUTES, PASSWORD_RESET_MAX_ATTEMPTS, PASSWORD_RESET_RESEND_SECONDS,
-    ADMIN_EMAIL, ADMIN_USER_ID,
+    ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_USER_ID,
 )
 from .mailer import send_password_reset_otp
 from .categories import load_category_tree, find_subcategory, default_search_query
@@ -129,19 +129,25 @@ def login(payload: LoginIn):
     email = payload.email.strip().lower()
     role = (payload.role or "user").lower()
 
-    # Env admin credentials always win (even if the client omits role).
-    if verify_admin_credentials(email, payload.password):
-        if role == "user":
-            raise HTTPException(401, "This account is the admin login. Choose Role = Admin.")
+    # ------------------------------------------------------------------
+    # Admin login: authenticated ONLY against ADMIN_EMAIL / ADMIN_PASSWORD
+    # from backend/.env. Never queries MongoDB.
+    # ------------------------------------------------------------------
+    if role == "admin":
+        if not (ADMIN_EMAIL and ADMIN_PASSWORD):
+            raise HTTPException(
+                503,
+                "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env and restart the backend.",
+            )
+        if not verify_admin_credentials(email, payload.password):
+            raise HTTPException(401, "Invalid admin email or password.")
         admin = admin_user_doc()
         token = create_access_token(ADMIN_USER_ID, ADMIN_EMAIL, role="admin")
         return {"token": token, "user": serialize_user(admin)}
 
-    if role == "admin":
-        if not admin_configured():
-            raise HTTPException(503, "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD on the server .env and restart the backend.")
-        raise HTTPException(401, "Invalid admin email or password.")
-
+    # ------------------------------------------------------------------
+    # Regular user login: MongoDB only
+    # ------------------------------------------------------------------
     user = users.find_one({"email": email})
     if not user or not verify_password(payload.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid email or password.")
