@@ -53,6 +53,15 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def strip_leadpilot_prefix(request, call_next):
+    # Reverse proxies may forward /leadpilot/api/... unchanged; routes are defined under /api/...
+    path = request.scope.get("path", "")
+    if path.startswith("/leadpilot/api"):
+        request.scope["path"] = path[len("/leadpilot"):]
+    return await call_next(request)
+
+
 class CampaignAuthorizationIn(BaseModel):
     authorized: bool
 
