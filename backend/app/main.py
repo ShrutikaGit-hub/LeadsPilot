@@ -1,3 +1,4 @@
+import re
 import uuid
 from io import BytesIO
 from datetime import datetime, timezone
@@ -25,14 +26,14 @@ from .config import (
     LEAD_SUBMIT_TIMEOUT_SECONDS,
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
-    ADMIN_NAME,
 )
 from .categories import load_category_tree, find_subcategory, default_search_query
 from .default_ai_prompt import DEFAULT_AI_PROMPT
 from .tasks import run_campaign_task
 from .auth import (
-    RegisterIn, LoginIn, get_current_user, hash_password, verify_password,
-    create_access_token, serialize_user,
+    RegisterIn, LoginIn, get_current_user, get_admin_user,
+    hash_password, verify_password, create_access_token, serialize_user,
+    verify_admin_credentials, admin_configured, admin_user_doc, ADMIN_USER_ID,
 )
 
 # Leads for websites without a contact form are kept for de-duplication but not shown.
@@ -121,56 +122,34 @@ def register(payload: RegisterIn):
         raise HTTPException(400, "An account with this email already exists.")
     except ServerSelectionTimeoutError as exc:
         raise HTTPException(503, f"MongoDB unavailable: {exc}")
-    token = create_access_token(user_id, email)
+    token = create_access_token(user_id, email, role="user")
     return {"token": token, "user": serialize_user(doc)}
 
 
 @app.post("/api/auth/login")
 def login(payload: LoginIn):
     email = payload.email.strip().lower()
+    role = (payload.role or "user").lower()
 
-    # Admin login using server .env credentials
-    if payload.role == "admin":
-        import hmac
-
-        if (
-            not ADMIN_EMAIL
-            or not ADMIN_PASSWORD
-            or email != ADMIN_EMAIL
-            or not hmac.compare_digest(payload.password, ADMIN_PASSWORD)
-        ):
+    # Admin login: authenticated ONLY against ADMIN_EMAIL / ADMIN_PASSWORD in .env
+    if role == "admin":
+        if not (ADMIN_EMAIL and ADMIN_PASSWORD):
+            raise HTTPException(
+                503,
+                "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env and restart the backend.",
+            )
+        if not verify_admin_credentials(email, payload.password):
             raise HTTPException(401, "Invalid admin email or password.")
-
-        token = create_access_token("admin", email, role="admin")
-
-        return {
-            "token": token,
-            "user": {
-                "id": "admin",
-                "name": ADMIN_NAME,
-                "email": ADMIN_EMAIL,
-                "role": "admin",
-            },
-        }
+        admin = admin_user_doc()
+        token = create_access_token(ADMIN_USER_ID, ADMIN_EMAIL, role="admin")
+        return {"token": token, "user": serialize_user(admin)}
 
     # Normal user login using MongoDB
     user = users.find_one({"email": email})
-
-    if not user or not verify_password(
-        payload.password,
-        user.get("password_hash", ""),
-    ):
+    if not user or not verify_password(payload.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid email or password.")
-
     token = create_access_token(str(user["_id"]), email, role="user")
-
-    return {
-        "token": token,
-        "user": {
-            **serialize_user(user),
-            "role": "user",
-        },
-    }
+    return {"token": token, "user": serialize_user(user)}
 
 
 @app.get("/api/auth/me")
@@ -457,50 +436,168 @@ def all_leads(limit: int = Query(default=1000, ge=1, le=10000), user=Depends(get
     ]
 
 
-@app.get("/api/campaigns/{campaign_id}/leads/export.xlsx")
-def export_campaign_leads(campaign_id: str, user=Depends(get_current_user)):
-    campaign = _require_user_campaign(campaign_id, str(user["_id"]))
+def _apply_campaign_meta(row, campaign):
+    row["campaign_name"] = campaign.get("name", "")
+    row["maps_category"] = row.get("category", "")
+    row["category"] = campaign.get("category") or campaign.get("branch", "")
+    row["subcategory"] = campaign.get("subcategory", "")
+    row["campaign_city"] = campaign.get("city", "")
+    row["campaign_state"] = campaign.get("state", "")
+    row["campaign_country"] = campaign.get("country", "")
+
+
+def _export_single_campaign(campaign_id: str, campaign: dict):
     campaign_ids = [campaign_id]
     if ObjectId.is_valid(campaign_id):
         campaign_ids.append(ObjectId(campaign_id))
     rows = list(leads.find({"campaign_id": {"$in": campaign_ids}, **VISIBLE}).sort("created_at", -1))
     for row in rows:
-        row["campaign_name"] = campaign.get("name", "")
-        row["maps_category"] = row.get("category", "")
-        row["category"] = campaign.get("category") or campaign.get("branch", "")
-        row["subcategory"] = campaign.get("subcategory", "")
-        row["campaign_city"] = campaign.get("city", "")
-        row["campaign_state"] = campaign.get("state", "")
-        row["campaign_country"] = campaign.get("country", "")
+        _apply_campaign_meta(row, campaign)
     safe_name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in campaign.get("name", "campaign"))
     return _lead_workbook(rows, f"{safe_name}-leads.xlsx")
 
 
-@app.get("/api/leads/export.xlsx")
-def export_all_leads(user=Depends(get_current_user)):
-    user_id = str(user["_id"])
+def _export_campaigns(campaign_filter: dict, filename: str):
     campaign_docs = list(campaigns.find(
-        {"user_id": user_id},
+        campaign_filter,
         {"_id": 1, "name": 1, "category": 1, "subcategory": 1, "branch": 1, "city": 1, "state": 1, "country": 1},
     ))
     ids = [item["_id"] for item in campaign_docs]
     if not ids:
-        return _lead_workbook([], "leadpilot-all-leads.xlsx")
-    meta = {
-        str(item.get("_id")): item
-        for item in campaign_docs
-    }
+        return _lead_workbook([], filename)
+    meta = {str(item.get("_id")): item for item in campaign_docs}
     rows = list(leads.find({"campaign_id": {"$in": ids}, **VISIBLE}).sort("created_at", -1))
     for row in rows:
-        info = meta.get(str(row.get("campaign_id", "")), {})
-        row["campaign_name"] = info.get("name", "")
-        row["maps_category"] = row.get("category", "")
-        row["category"] = info.get("category") or info.get("branch", "")
-        row["subcategory"] = info.get("subcategory", "")
-        row["campaign_city"] = info.get("city", "")
-        row["campaign_state"] = info.get("state", "")
-        row["campaign_country"] = info.get("country", "")
-    return _lead_workbook(rows, "leadpilot-all-leads.xlsx")
+        _apply_campaign_meta(row, meta.get(str(row.get("campaign_id", "")), {}))
+    return _lead_workbook(rows, filename)
+
+
+@app.get("/api/campaigns/{campaign_id}/leads/export.xlsx")
+def export_campaign_leads(campaign_id: str, user=Depends(get_current_user)):
+    campaign = _require_user_campaign(campaign_id, str(user["_id"]))
+    return _export_single_campaign(campaign_id, campaign)
+
+
+@app.get("/api/leads/export.xlsx")
+def export_all_leads(user=Depends(get_current_user)):
+    return _export_campaigns({"user_id": str(user["_id"])}, "leadpilot-all-leads.xlsx")
+
+
+# ---------------------------------------------------------------- Admin
+# These endpoints power the Admin dashboard. Without them the UI shows "Not Found".
+
+def _owner_map(user_ids):
+    docs = users.find({"_id": {"$in": list(set(user_ids))}}, {"name": 1, "email": 1})
+    return {str(d["_id"]): d for d in docs}
+
+
+def _campaign_with_owner(doc, owners):
+    item = serialize(doc)
+    owner = owners.get(str(doc.get("user_id", "")), {})
+    item["owner_name"] = owner.get("name", "")
+    item["owner_email"] = owner.get("email", "")
+    return item
+
+
+def _require_any_campaign(campaign_id: str):
+    item = campaigns.find_one(campaign_id_query(campaign_id))
+    if not item:
+        raise HTTPException(404, "Campaign not found")
+    return item
+
+
+@app.get("/api/admin/stats")
+def admin_stats(admin=Depends(get_admin_user)):
+    saved = list(campaigns.aggregate([{"$group": {"_id": None, "saved": {"$sum": "$saved"}}}]))
+    return {
+        "users": users.count_documents({}),
+        "campaigns": campaigns.count_documents({}),
+        "active_campaigns": campaigns.count_documents(
+            {"status": {"$in": ["running", "queued", "processing_submissions"]}}
+        ),
+        "leads_saved": saved[0]["saved"] if saved else 0,
+    }
+
+
+@app.get("/api/admin/users")
+def admin_users(admin=Depends(get_admin_user)):
+    per_user = {
+        row["_id"]: row
+        for row in campaigns.aggregate([
+            {"$group": {
+                "_id": "$user_id",
+                "campaigns": {"$sum": 1},
+                "saved": {"$sum": "$saved"},
+                "last_campaign_at": {"$max": "$created_at"},
+            }},
+        ])
+    }
+    result = []
+    for doc in users.find({}, {"password_hash": 0}).sort("created_at", -1):
+        item = serialize_user(doc)
+        stats = per_user.get(str(doc["_id"]), {})
+        item["campaigns"] = stats.get("campaigns", 0)
+        item["leads_saved"] = stats.get("saved", 0)
+        last = stats.get("last_campaign_at")
+        item["last_campaign_at"] = last.isoformat() if hasattr(last, "isoformat") else last
+        result.append(item)
+    return result
+
+
+@app.get("/api/admin/campaigns")
+def admin_campaigns(
+    user_id: Optional[str] = None,
+    q: Optional[str] = Query(default=None, max_length=100),
+    limit: int = Query(default=500, ge=1, le=2000),
+    admin=Depends(get_admin_user),
+):
+    query: dict = {}
+    if user_id:
+        query["user_id"] = user_id
+    if q and q.strip():
+        pattern = {"$regex": re.escape(q.strip()), "$options": "i"}
+        query["$or"] = [
+            {"name": pattern},
+            {"category": pattern},
+            {"subcategory": pattern},
+            {"city": pattern},
+        ]
+    docs = list(campaigns.find(query).sort("created_at", -1).limit(limit))
+    owners = _owner_map([d.get("user_id", "") for d in docs])
+    return [_campaign_with_owner(d, owners) for d in docs]
+
+
+@app.get("/api/admin/campaigns/{campaign_id}")
+def admin_campaign(campaign_id: str, admin=Depends(get_admin_user)):
+    doc = _require_any_campaign(campaign_id)
+    return _campaign_with_owner(doc, _owner_map([doc.get("user_id", "")]))
+
+
+@app.get("/api/admin/campaigns/{campaign_id}/leads")
+def admin_campaign_leads(
+    campaign_id: str,
+    limit: int = Query(default=1000, ge=1, le=10000),
+    admin=Depends(get_admin_user),
+):
+    _require_any_campaign(campaign_id)
+    lead_ids = [campaign_id]
+    if ObjectId.is_valid(campaign_id):
+        lead_ids.append(ObjectId(campaign_id))
+    return [
+        serialize(x)
+        for x in leads.find({"campaign_id": {"$in": lead_ids}, **VISIBLE}).sort("created_at", -1).limit(limit)
+    ]
+
+
+@app.get("/api/admin/campaigns/{campaign_id}/leads/export.xlsx")
+def admin_export_campaign_leads(campaign_id: str, admin=Depends(get_admin_user)):
+    return _export_single_campaign(campaign_id, _require_any_campaign(campaign_id))
+
+
+@app.get("/api/admin/leads/export.xlsx")
+def admin_export_all_leads(user_id: Optional[str] = None, admin=Depends(get_admin_user)):
+    query = {"user_id": user_id} if user_id else {}
+    return _export_campaigns(query, "leadpilot-admin-leads.xlsx")
 
 
 @app.get("/api/config")
@@ -512,6 +609,7 @@ def config():
         "categories": load_category_tree(),
         "lead_submit_timeout_seconds": LEAD_SUBMIT_TIMEOUT_SECONDS,
         "default_ai_prompt": DEFAULT_AI_PROMPT,
+        "admin_login_configured": admin_configured(),
         "providers": {
             "apify": bool(APIFY_API_TOKEN and APIFY_ACTOR_ID),
         },

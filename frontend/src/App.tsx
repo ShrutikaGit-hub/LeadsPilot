@@ -11,7 +11,7 @@ const DEFAULT_CITY_NAME = 'Pune'
 type User = { id: string; name: string; email: string; role?: string; is_admin?: boolean }
 
 function userIsAdmin(u?: User | null) {
-  return Boolean(u?.is_admin || u?.role === 'admin' || u?.id === 'env-admin')
+  return Boolean(u?.is_admin || u?.role === 'admin' || u?.id === 'env-admin' || u?.id === 'admin')
 }
 type AdminUser = User & { campaigns: number; leads_saved: number; created_at?: string; last_campaign_at?: string }
 type AdminCampaign = Campaign & {
@@ -790,7 +790,12 @@ function AdminDashboard({ token, onUnauthorized }: { token: string; onUnauthoriz
       throw new Error('Session expired')
     }
     const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Admin request failed')
+    if (!response.ok) {
+      if (response.status === 404) {
+        throw new Error('Admin API routes are missing on this server. Deploy the latest backend/app/main.py and restart.')
+      }
+      throw new Error(typeof data.detail === 'string' ? data.detail : 'Admin request failed')
+    }
     return data
   }
 

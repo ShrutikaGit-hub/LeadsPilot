@@ -152,7 +152,7 @@ def get_current_user(
     token_role = payload.get("role")
     # Env-admin sessions are never loaded from MongoDB.
     if admin_configured() and (
-        user_id == ADMIN_USER_ID
+        user_id in (ADMIN_USER_ID, "admin", "env-admin")
         or (token_role == "admin" and token_email == ADMIN_EMAIL)
     ):
         return admin_user_doc()
