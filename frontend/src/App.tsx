@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
-import { Activity, Building2, CircleHelp, Download, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
+import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
 
 const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
 const DEFAULT_COUNTRY_CODE = 'IN'
 const DEFAULT_STATE_CODE = 'MH'
 const DEFAULT_CITY_NAME = 'Pune'
+const LEAD_LIMIT_OPTIONS = [1, 5, 10, 25, 50, 100, 500, 1000]
+
+function LeadLimitOptions() {
+  return <>{LEAD_LIMIT_OPTIONS.map(n => <option key={n} value={n}>{n === 1 ? '1 (quick test)' : n}</option>)}</>
+}
 
 type User = { id: string; name: string; email: string; role?: string; is_admin?: boolean }
 
@@ -161,6 +166,11 @@ export default function App() {
   }
   const [form, setForm] = useState(initialForm)
   const [tab, setTab] = useState<'campaigns' | 'leads' | 'admin'>('campaigns')
+  const [promptCampaign, setPromptCampaign] = useState<Campaign | null>(null)
+  const [duplicateSource, setDuplicateSource] = useState<Campaign | null>(null)
+  const [duplicateLimit, setDuplicateLimit] = useState(25)
+  const [duplicating, setDuplicating] = useState(false)
+  const [duplicateError, setDuplicateError] = useState('')
 
   const selectedCategory = categories.find(c => c.id === form.category) || categories[0]
   const subcategories = selectedCategory?.subcategories || []
@@ -542,6 +552,35 @@ export default function App() {
     }
   }
 
+  function openDuplicate(campaign: Campaign) {
+    setDuplicateSource(campaign)
+    setDuplicateLimit(campaign.limit || 25)
+    setDuplicateError('')
+  }
+
+  async function duplicateCampaign(e: React.FormEvent) {
+    e.preventDefault()
+    if (!duplicateSource) return
+    setDuplicateError('')
+    setDuplicating(true)
+    try {
+      const response = await fetch(`${API}/campaigns/${duplicateSource.id}/duplicate`, {
+        method: 'POST',
+        headers: authHeaders(token),
+        body: JSON.stringify({ limit: duplicateLimit }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not duplicate campaign')
+      setDuplicateSource(null)
+      setSelected(data.id)
+      await load()
+    } catch (err: any) {
+      setDuplicateError(err.message)
+    } finally {
+      setDuplicating(false)
+    }
+  }
+
   function selectCampaign(id: string) {
     setSelected(id)
     setTab('leads')
@@ -677,6 +716,10 @@ export default function App() {
           <span className="campaignItemTop"><b>{c.name}</b><span className={`pill ${c.status}`}>{c.status}</span></span>
           <small>{campaignCategoryLabel(c)} · {campaignLocationLabel(c)}</small>
           <span className="campaignItemBottom"><span>{c.saved || 0} leads</span><button type="button" className="secondary" onClick={() => selectCampaign(c.id)}>View leads →</button></span>
+          <div className="campaignActions">
+            <button type="button" className="secondary" onClick={() => setPromptCampaign(c)}><FileText size={14} /> View prompt</button>
+            <button type="button" className="secondary" onClick={() => openDuplicate(c)}><Copy size={14} /> Duplicate</button>
+          </div>
           {c.auto_submit && <div className="campaignAuthorization"><span className={`pill ${c.authorized_outreach ? 'completed' : 'queued'}`}>{c.authorized_outreach ? 'Outreach authorized' : 'Authorization required'}</span><button type="button" className="secondary" onClick={() => updateAuthorization(c)}>{c.authorized_outreach ? 'Revoke authorization' : 'Authorize existing campaign'}</button></div>}
           {c.error && <small className="errorText">{c.error}</small>}
         </div>)}</div>}
@@ -692,7 +735,11 @@ export default function App() {
           </button>)}</div>}
         </section>
         <section className="panel campaignLeadsPanel">
-          <div className="panelHead"><div><h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2><p>{selectedCampaign ? `${campaignCategoryLabel(selectedCampaign)} in ${campaignLocationLabel(selectedCampaign)} · ${leads.length} leads` : 'Choose a campaign from the left to view its leads.'}</p></div>{selectedCampaign && <button className="secondary" onClick={() => exportExcel(selectedCampaign.id)}><Download size={15} /> Export Excel</button>}</div>
+          <div className="panelHead"><div><h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2><p>{selectedCampaign ? `${campaignCategoryLabel(selectedCampaign)} in ${campaignLocationLabel(selectedCampaign)} · ${leads.length} leads` : 'Choose a campaign from the left to view its leads.'}</p></div>{selectedCampaign && <div className="campaignActions">
+            <button className="secondary" onClick={() => setPromptCampaign(selectedCampaign)}><FileText size={15} /> View prompt</button>
+            <button className="secondary" onClick={() => openDuplicate(selectedCampaign)}><Copy size={15} /> Duplicate</button>
+            <button className="secondary" onClick={() => exportExcel(selectedCampaign.id)}><Download size={15} /> Export Excel</button>
+          </div>}</div>
           {selectedCampaign ? <LeadTable leads={leads} /> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
         </section>
       </div>}
@@ -745,7 +792,7 @@ export default function App() {
 
       </label>
       <label>Search refinement<input required minLength={2} value={form.query} onChange={e => setForm({ ...form, query: e.target.value })} placeholder="e.g. dental clinics" /><small className="sub">Used for discovery as “{'{query}'} in {'{city}'}”.</small></label>
-      <label>Maximum leads<select required value={form.limit} onChange={e => setForm({ ...form, limit: Number(e.target.value) })}><option value={1}>1 (quick test)</option><option value={5}>5</option><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label>
+      <label>Maximum leads<select required value={form.limit} onChange={e => setForm({ ...form, limit: Number(e.target.value) })}><LeadLimitOptions /></select></label>
       <label className="checkline"><input type="checkbox" checked={form.auto_submit} onChange={e => setForm({ ...form, auto_submit: e.target.checked })} required /> Enable automatic contact-form submission for this campaign</label>
       {form.auto_submit && <div className="submissionFields">
         <div className="note"><ShieldCheck size={16} /> Only enable this for outreach you are authorized to send. Each lead times out after 5 minutes. CAPTCHA and unsupported forms are skipped.</div>
@@ -762,7 +809,28 @@ export default function App() {
       {error && <div className="error">{error}</div>}
       <button className="primary full" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Plus size={17} />} {loading ? 'Starting campaign' : 'Start campaign'}</button>
     </form></div>}
+    {promptCampaign && <PromptModal campaign={promptCampaign} onClose={() => setPromptCampaign(null)} />}
+    {duplicateSource && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) setDuplicateSource(null) }}><form className="modal" onSubmit={duplicateCampaign}>
+      <div className="modalHead"><div><span className="eyebrow">DUPLICATE CAMPAIGN</span><h2>{duplicateSource.name}</h2></div><button type="button" className="close" onClick={() => setDuplicateSource(null)}>×</button></div>
+      <p className="sub">A new campaign will start with the same category, location, search, AI prompt, and sender details. Only the number of leads changes.</p>
+      <div className="adminCampaignMeta">
+        <span><b>Category:</b> {campaignCategoryLabel(duplicateSource)}</span>
+        <span><b>Location:</b> {campaignLocationLabel(duplicateSource)}</span>
+        <span><b>Search:</b> {duplicateSource.query}</span>
+      </div>
+      <label>Maximum leads<select required value={duplicateLimit} onChange={e => setDuplicateLimit(Number(e.target.value))}><LeadLimitOptions /></select></label>
+      {duplicateError && <div className="error">{duplicateError}</div>}
+      <button className="primary full" disabled={duplicating}>{duplicating ? <LoaderCircle className="spin" size={17} /> : <Copy size={17} />} {duplicating ? 'Starting campaign' : 'Duplicate and start'}</button>
+    </form></div>}
   </div>
+}
+
+function PromptModal({ campaign, onClose }: { campaign: Campaign; onClose: () => void }) {
+  return <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div className="modal promptModal">
+    <div className="modalHead"><div><span className="eyebrow">CAMPAIGN AI PROMPT</span><h2>{campaign.name}</h2></div><button type="button" className="close" onClick={onClose}>×</button></div>
+    <pre className="promptText">{campaign.ai_prompt || 'No AI prompt saved for this campaign.'}</pre>
+    {campaign.ai_prompt && <button type="button" className="secondary" onClick={() => navigator.clipboard?.writeText(campaign.ai_prompt || '')}><Copy size={15} /> Copy prompt</button>}
+  </div></div>
 }
 
 function formatDate(value?: string) {
@@ -782,6 +850,7 @@ function AdminDashboard({ token, onUnauthorized }: { token: string; onUnauthoriz
   const [campaignLeads, setCampaignLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(false)
   const [adminError, setAdminError] = useState('')
+  const [promptOpen, setPromptOpen] = useState(false)
 
   async function adminGet(path: string) {
     const response = await fetch(`${API}/admin${path}`, { headers: authHeaders(token, false) })
@@ -936,7 +1005,10 @@ function AdminDashboard({ token, onUnauthorized }: { token: string; onUnauthoriz
       </section>
       <section className="panel campaignLeadsPanel">
         <div className="panelHead"><div><h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2><p>{selectedCampaign ? `${selectedCampaign.owner_name || 'Unknown owner'} · ${campaignCategoryLabel(selectedCampaign)} in ${campaignLocationLabel(selectedCampaign)} · ${campaignLeads.length} leads` : 'Choose a campaign from the left to view its leads.'}</p></div>
-          {selectedCampaign && <button className="secondary" onClick={() => download(`/campaigns/${selectedCampaign.id}/leads/export.xlsx`, 'campaign-leads.xlsx')}><Download size={15} /> Export Excel</button>}
+          {selectedCampaign && <div className="campaignActions">
+            <button className="secondary" onClick={() => setPromptOpen(true)}><FileText size={15} /> View prompt</button>
+            <button className="secondary" onClick={() => download(`/campaigns/${selectedCampaign.id}/leads/export.xlsx`, 'campaign-leads.xlsx')}><Download size={15} /> Export Excel</button>
+          </div>}
         </div>
         {selectedCampaign ? <>
           <div className="adminCampaignMeta">
@@ -949,6 +1021,7 @@ function AdminDashboard({ token, onUnauthorized }: { token: string; onUnauthoriz
         </> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
       </section>
     </div>}
+    {promptOpen && selectedCampaign && <PromptModal campaign={selectedCampaign} onClose={() => setPromptOpen(false)} />}
   </>
 }
 
@@ -976,10 +1049,60 @@ function websiteHost(url?: string) {
   }
 }
 
+function uniqueValues(values: (string | undefined)[]) {
+  return [...new Set(values.map(v => (v || '').trim()).filter(Boolean))]
+}
+
+type LeadHover = { lead: Lead; left: number; top?: number; bottom?: number }
+
+const POPOVER_WIDTH = 380
+const POPOVER_MAX_HEIGHT = 360
+
+function LeadPopover({ hover, onEnter, onLeave }: { hover: LeadHover; onEnter: () => void; onLeave: () => void }) {
+  const { lead } = hover
+  const emails = uniqueValues(lead.emails || [])
+  const phones = uniqueValues([lead.phone, ...(lead.phones || [])])
+  const message = lead.generated_message || (lead.ai_message_error ? `AI message failed: ${lead.ai_message_error}` : 'No AI message generated yet.')
+  return <div className="leadPopover" style={{ left: hover.left, top: hover.top, bottom: hover.bottom, width: POPOVER_WIDTH, maxHeight: POPOVER_MAX_HEIGHT }} onMouseEnter={onEnter} onMouseLeave={onLeave}>
+    <b>{lead.name}</b>
+    <div className="popSection"><span className="popLabel">AI MESSAGE</span><p className={lead.generated_message ? 'popMessage' : 'popMessage muted'}>{message}</p></div>
+    <div className="popSection"><span className="popLabel">EMAIL</span>{emails.length ? emails.map(e => <a key={e} href={`mailto:${e}`}>{e}</a>) : <span className="muted">—</span>}</div>
+    <div className="popSection"><span className="popLabel">CONTACT</span>
+      {phones.length ? phones.map(p => <a key={p} href={`tel:${p}`}>{p}</a>) : <span className="muted">No phone found</span>}
+      {lead.contact_page && <a href={lead.contact_page} target="_blank" rel="noreferrer">Contact page</a>}
+    </div>
+  </div>
+}
+
 function LeadTable({ leads }: { leads: Lead[] }) {
+  const [hover, setHover] = useState<LeadHover | null>(null)
+  const hideTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(hideTimer.current), [])
+
+  function cancelHide() {
+    window.clearTimeout(hideTimer.current)
+  }
+
+  function scheduleHide() {
+    cancelHide()
+    hideTimer.current = window.setTimeout(() => setHover(null), 150)
+  }
+
+  function showLead(lead: Lead, e: React.MouseEvent<HTMLTableRowElement>) {
+    cancelHide()
+    const rect = e.currentTarget.getBoundingClientRect()
+    const left = Math.max(8, Math.min(e.clientX - 40, window.innerWidth - POPOVER_WIDTH - 8))
+    const fitsBelow = rect.bottom + POPOVER_MAX_HEIGHT + 8 <= window.innerHeight
+    setHover(fitsBelow
+      ? { lead, left, top: rect.bottom + 4 }
+      : { lead, left, bottom: window.innerHeight - rect.top + 4 })
+  }
+
   if (!leads.length) return <div className="empty compact"><Building2 size={24} /><h3>No leads saved yet</h3><p>When a campaign completes, discovered businesses will appear here.</p></div>
   return (
-    <div className="tableWrap">
+    <div className="tableWrap" onScroll={() => setHover(null)}>
+      {hover && <LeadPopover hover={hover} onEnter={cancelHide} onLeave={scheduleHide} />}
       <table>
         <thead>
           <tr>
@@ -992,7 +1115,7 @@ function LeadTable({ leads }: { leads: Lead[] }) {
         </thead>
         <tbody>
           {leads.map(l => (
-            <tr key={l.id}>
+            <tr key={l.id} className={`leadRow ${hover?.lead.id === l.id ? 'hovered' : ''}`} onMouseEnter={e => showLead(l, e)} onMouseLeave={scheduleHide}>
               <td><b>{l.name}</b></td>
               <td>{l.website ? <a href={l.website} target="_blank" rel="noreferrer">{websiteHost(l.website)}</a> : '—'}</td>
               <td>

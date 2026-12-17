@@ -31,7 +31,7 @@ CORS_ORIGINS = [
     for x in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
     if x.strip()
 ]
-MAX_LEADS_PER_CAMPAIGN = int(os.getenv("MAX_LEADS_PER_CAMPAIGN", "100"))
+MAX_LEADS_PER_CAMPAIGN = int(os.getenv("MAX_LEADS_PER_CAMPAIGN", "1000"))
 CRAWL_TIMEOUT_SECONDS = float(os.getenv("CRAWL_TIMEOUT_SECONDS", "12"))
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")

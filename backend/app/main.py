@@ -66,6 +66,10 @@ class CampaignAuthorizationIn(BaseModel):
     authorized: bool
 
 
+class CampaignDuplicateIn(BaseModel):
+    limit: int = Field(ge=1, le=MAX_LEADS_PER_CAMPAIGN)
+
+
 class CampaignIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     category: str = Field(min_length=1, max_length=120)
@@ -249,36 +253,87 @@ def create_campaign(payload: CampaignIn, user=Depends(get_current_user)):
         "created_at": datetime.now(timezone.utc),
         "error": "",
     }
+    _insert_and_queue_campaign(doc)
+    return {"id": campaign_id, "message": "Campaign queued"}
+
+
+def _insert_and_queue_campaign(doc):
     try:
         campaigns.insert_one(doc)
     except ServerSelectionTimeoutError as exc:
         raise HTTPException(503, f"MongoDB unavailable: {exc}")
 
     sender = {
-        "name": payload.sender_name.strip(),
-        "email": payload.sender_email.strip(),
-        "phone": payload.sender_phone.strip(),
-        "company": payload.sender_company.strip(),
-        "website": payload.sender_website.strip(),
+        "name": doc["sender_name"],
+        "email": doc["sender_email"],
+        "phone": doc["sender_phone"],
+        "company": doc["sender_company"],
+        "website": doc["sender_website"],
     }
 
     try:
         run_campaign_task.apply_async(
             args=[
-                campaign_id, query, city, provider, payload.limit,
-                True, sender, payload.message_template,
-                payload.message_subject.strip(), ai_prompt,
+                doc["_id"], doc["query"], doc["city"], doc["provider"], doc["limit"],
+                True, sender, doc["message_template"],
+                doc["message_subject"], doc["ai_prompt"],
             ],
             queue="discovery",
         )
     except Exception as exc:
-        campaigns.update_one({"_id": campaign_id}, {"$set": {
+        campaigns.update_one({"_id": doc["_id"]}, {"$set": {
             "status": "failed",
             "error": f"Could not enqueue campaign. Check Redis/Celery worker: {str(exc)[:400]}",
         }})
         raise HTTPException(503, "Could not queue campaign. Make sure Redis is running and the Celery worker is started.")
 
-    return {"id": campaign_id, "message": "Campaign queued"}
+
+DUPLICATED_CAMPAIGN_FIELDS = (
+    "category", "subcategory", "category_id", "subcategory_id", "query",
+    "country", "state", "city", "provider", "website_url",
+    "sender_name", "sender_email", "sender_phone", "sender_company", "sender_website",
+    "message_template", "message_subject",
+)
+
+
+@app.post("/api/campaigns/{campaign_id}/duplicate")
+def duplicate_campaign(campaign_id: str, payload: CampaignDuplicateIn, user=Depends(get_current_user)):
+    source = _require_user_campaign(campaign_id, str(user["_id"]))
+    if not (APIFY_API_TOKEN and APIFY_ACTOR_ID):
+        raise HTTPException(400, "Add APIFY_API_TOKEN and APIFY_ACTOR_ID to backend/.env and restart the backend.")
+
+    doc = {field: source.get(field) or "" for field in DUPLICATED_CAMPAIGN_FIELDS}
+    doc["provider"] = doc["provider"] or "apify"
+    doc["ai_prompt"] = source.get("ai_prompt") or DEFAULT_AI_PROMPT
+    if not all(doc[f] for f in ("query", "city", "sender_name", "sender_email", "sender_phone",
+                                "sender_company", "sender_website", "message_subject")):
+        raise HTTPException(400, "This campaign is missing search or sender details and cannot be duplicated.")
+    if not GEMINI_API_KEY and not doc["message_template"].strip():
+        raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
+
+    now = datetime.now(timezone.utc)
+    new_id = str(uuid.uuid4())
+    doc.update({
+        "_id": new_id,
+        "user_id": str(user["_id"]),
+        "name": f"{source.get('name', 'Campaign')} (copy)",
+        "limit": payload.limit,
+        "auto_submit": True,
+        "authorized_outreach": True,
+        "authorization_updated_at": now,
+        "duplicated_from": str(source["_id"]),
+        "status": "queued",
+        "processed": 0,
+        "found": 0,
+        "saved": 0,
+        "submission_total": 0,
+        "submission_completed": 0,
+        "discovery_complete": False,
+        "created_at": now,
+        "error": "",
+    })
+    _insert_and_queue_campaign(doc)
+    return {"id": new_id, "message": "Campaign duplicated and queued"}
 
 
 @app.get("/api/campaigns")

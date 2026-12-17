@@ -986,3 +986,80 @@ a:hover {
 .campaignLeadsPanel table {
     min-width: 1100px;
 }
+
+.campaignActions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.campaignItem>.campaignActions {
+    margin-top: 10px;
+}
+
+.leadRow.hovered td {
+    background: #f4faf6;
+}
+
+.leadPopover {
+    position: fixed;
+    z-index: 20;
+    overflow-y: auto;
+    background: #fff;
+    border: 1px solid #dfe8e2;
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: 0 16px 40px #17251f2b;
+    font-size: 12px;
+    color: #26362d;
+}
+
+.leadPopover>b {
+    display: block;
+    font: 700 13px Manrope;
+    margin-bottom: 4px;
+}
+
+.popSection {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 10px;
+}
+
+.popSection a {
+    color: #147a54;
+    word-break: break-all;
+}
+
+.popLabel {
+    font-size: 9px;
+    letter-spacing: 1px;
+    font-weight: 700;
+    color: #9aa69f;
+}
+
+.popMessage {
+    margin: 0;
+    white-space: pre-wrap;
+    line-height: 1.5;
+}
+
+.promptModal {
+    width: min(720px, 100%);
+}
+
+.promptText {
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 60vh;
+    overflow-y: auto;
+    background: #f7faf8;
+    border: 1px solid #e3ebe6;
+    border-radius: 10px;
+    padding: 14px;
+    font: 400 12px/1.55 'DM Sans';
+    color: #26362d;
+    margin: 0 0 14px;
+}
