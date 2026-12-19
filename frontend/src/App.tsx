@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
 import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
 
@@ -168,10 +168,6 @@ export default function App() {
   const [tab, setTab] = useState<'campaigns' | 'leads' | 'admin'>('campaigns')
   const [promptCampaign, setPromptCampaign] = useState<Campaign | null>(null)
   const [duplicateSource, setDuplicateSource] = useState<Campaign | null>(null)
-  const [duplicateLimit, setDuplicateLimit] = useState(25)
-  const [duplicating, setDuplicating] = useState(false)
-  const [duplicateError, setDuplicateError] = useState('')
-
   const selectedCategory = categories.find(c => c.id === form.category) || categories[0]
   const subcategories = selectedCategory?.subcategories || []
 
@@ -523,64 +519,19 @@ export default function App() {
     }
   }
 
-  async function updateAuthorization(campaign: Campaign) {
-    const nextValue = !campaign.authorized_outreach
-    if (nextValue && !campaign.auto_submit) {
-      setError('Automatic form submission is disabled for this campaign. It cannot be authorized.')
-      return
-    }
-    const confirmed = window.confirm(
-      nextValue
-        ? `Confirm that you are authorized to contact businesses through websites in campaign "${campaign.name}".`
-        : `Revoke outreach authorization for campaign "${campaign.name}"?`
-    )
-    if (!confirmed) return
-    try {
-      const response = await fetch(`${API}/campaigns/${campaign.id}/authorization`, {
-        method: 'PATCH',
-        headers: authHeaders(token),
-        body: JSON.stringify({ authorized: nextValue }),
-      })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.detail || 'Could not update campaign authorization')
-      setCampaigns(current => current.map(item =>
-        item.id === campaign.id ? { ...item, authorized_outreach: nextValue } : item
-      ))
-      setError('')
-    } catch (e: any) {
-      setError(e.message)
-    }
-  }
-
-  function openDuplicate(campaign: Campaign) {
-    setDuplicateSource(campaign)
-    setDuplicateLimit(campaign.limit || 25)
-    setDuplicateError('')
-  }
-
-  async function duplicateCampaign(e: React.FormEvent) {
-    e.preventDefault()
+  async function duplicateCampaign(payload: { limit: number; country: string; state: string; city: string }) {
     if (!duplicateSource) return
-    setDuplicateError('')
-    setDuplicating(true)
-    try {
-      const response = await fetch(`${API}/campaigns/${duplicateSource.id}/duplicate`, {
-        method: 'POST',
-        headers: authHeaders(token),
-        body: JSON.stringify({ limit: duplicateLimit }),
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not duplicate campaign')
-      setDuplicateSource(null)
-      setSelected(data.id)
-      await load()
-    } catch (err: any) {
-      setDuplicateError(err.message)
-    } finally {
-      setDuplicating(false)
-    }
+    const response = await fetch(`${API}/campaigns/${duplicateSource.id}/duplicate`, {
+      method: 'POST',
+      headers: authHeaders(token),
+      body: JSON.stringify(payload),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not duplicate campaign')
+    setDuplicateSource(null)
+    setSelected(data.id)
+    await load()
   }
-
   function selectCampaign(id: string) {
     setSelected(id)
     setTab('leads')
@@ -718,9 +669,8 @@ export default function App() {
           <span className="campaignItemBottom"><span>{c.saved || 0} leads</span><button type="button" className="secondary" onClick={() => selectCampaign(c.id)}>View leads →</button></span>
           <div className="campaignActions">
             <button type="button" className="secondary" onClick={() => setPromptCampaign(c)}><FileText size={14} /> View prompt</button>
-            <button type="button" className="secondary" onClick={() => openDuplicate(c)}><Copy size={14} /> Duplicate</button>
+            <button type="button" className="secondary" onClick={() => setDuplicateSource(c)}><Copy size={14} /> Duplicate</button>
           </div>
-          {c.auto_submit && <div className="campaignAuthorization"><span className={`pill ${c.authorized_outreach ? 'completed' : 'queued'}`}>{c.authorized_outreach ? 'Outreach authorized' : 'Authorization required'}</span><button type="button" className="secondary" onClick={() => updateAuthorization(c)}>{c.authorized_outreach ? 'Revoke authorization' : 'Authorize existing campaign'}</button></div>}
           {c.error && <small className="errorText">{c.error}</small>}
         </div>)}</div>}
       </section> : <div className="campaignWorkspace">
@@ -730,14 +680,13 @@ export default function App() {
             <span className="campaignItemTop"><b>{c.name}</b><span className={`pill ${c.status}`}>{c.status}</span></span>
             <small>{campaignCategoryLabel(c)} · {campaignLocationLabel(c)}</small>
             <span className="campaignItemBottom"><span>{c.saved || 0} leads</span><span>View leads →</span></span>
-            {c.auto_submit && <small className="sub">{c.authorized_outreach ? 'Outreach authorized' : 'Authorization required — manage in Campaigns'}</small>}
             {c.error && <small className="errorText">{c.error}</small>}
           </button>)}</div>}
         </section>
         <section className="panel campaignLeadsPanel">
           <div className="panelHead"><div><h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2><p>{selectedCampaign ? `${campaignCategoryLabel(selectedCampaign)} in ${campaignLocationLabel(selectedCampaign)} · ${leads.length} leads` : 'Choose a campaign from the left to view its leads.'}</p></div>{selectedCampaign && <div className="campaignActions">
             <button className="secondary" onClick={() => setPromptCampaign(selectedCampaign)}><FileText size={15} /> View prompt</button>
-            <button className="secondary" onClick={() => openDuplicate(selectedCampaign)}><Copy size={15} /> Duplicate</button>
+            <button className="secondary" onClick={() => setDuplicateSource(selectedCampaign)}><Copy size={15} /> Duplicate</button>
             <button className="secondary" onClick={() => exportExcel(selectedCampaign.id)}><Download size={15} /> Export Excel</button>
           </div>}</div>
           {selectedCampaign ? <LeadTable leads={leads} /> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
@@ -810,19 +759,157 @@ export default function App() {
       <button className="primary full" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Plus size={17} />} {loading ? 'Starting campaign' : 'Start campaign'}</button>
     </form></div>}
     {promptCampaign && <PromptModal campaign={promptCampaign} onClose={() => setPromptCampaign(null)} />}
-    {duplicateSource && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) setDuplicateSource(null) }}><form className="modal" onSubmit={duplicateCampaign}>
-      <div className="modalHead"><div><span className="eyebrow">DUPLICATE CAMPAIGN</span><h2>{duplicateSource.name}</h2></div><button type="button" className="close" onClick={() => setDuplicateSource(null)}>×</button></div>
-      <p className="sub">A new campaign will start with the same category, location, search, AI prompt, and sender details. Only the number of leads changes.</p>
-      <div className="adminCampaignMeta">
-        <span><b>Category:</b> {campaignCategoryLabel(duplicateSource)}</span>
-        <span><b>Location:</b> {campaignLocationLabel(duplicateSource)}</span>
-        <span><b>Search:</b> {duplicateSource.query}</span>
-      </div>
-      <label>Maximum leads<select required value={duplicateLimit} onChange={e => setDuplicateLimit(Number(e.target.value))}><LeadLimitOptions /></select></label>
-      {duplicateError && <div className="error">{duplicateError}</div>}
-      <button className="primary full" disabled={duplicating}>{duplicating ? <LoaderCircle className="spin" size={17} /> : <Copy size={17} />} {duplicating ? 'Starting campaign' : 'Duplicate and start'}</button>
-    </form></div>}
+    {duplicateSource && <DuplicateModal campaign={duplicateSource} onClose={() => setDuplicateSource(null)} onSubmit={duplicateCampaign} />}
   </div>
+}
+
+type DuplicatePayload = { limit: number; country: string; state: string; city: string }
+
+function DuplicateModal({ campaign, onClose, onSubmit }: {
+  campaign: Campaign
+  onClose: () => void
+  onSubmit: (payload: DuplicatePayload) => Promise<void>
+}) {
+  const [limit, setLimit] = useState(campaign.limit || 25)
+  const [countryName, setCountryName] = useState(campaign.country || '')
+  const [stateName, setStateName] = useState(campaign.state || '')
+  const [city, setCity] = useState(campaign.city || '')
+  const [countries, setCountries] = useState<ICountry[]>([])
+  const [states, setStates] = useState<IState[]>([])
+  const [cities, setCities] = useState<ICity[]>([])
+  const [locationLoading, setLocationLoading] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+
+  const countryCode = countries.find(c => c.name === countryName)?.iso2 || ''
+  const stateCode = states.find(s => s.name === stateName)?.iso2 || ''
+
+  useEffect(() => {
+    let cancelled = false
+    ; (async () => {
+      try {
+        setLocationLoading(true)
+        const list = [...await getCountries()].sort((a, b) => a.name.localeCompare(b.name))
+        if (cancelled) return
+        setCountries(list)
+        if (!list.some(c => c.name === countryName)) {
+          setCountryName((list.find(c => c.iso2 === DEFAULT_COUNTRY_CODE) || list[0])?.name || '')
+        }
+      } catch (err: any) {
+        if (!cancelled) setError(err?.message || 'Could not load countries')
+      } finally {
+        if (!cancelled) setLocationLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    if (!countryCode) return
+    let cancelled = false
+    ; (async () => {
+      try {
+        setLocationLoading(true)
+        const list = [...await getStatesOfCountry(countryCode)].sort((a, b) => a.name.localeCompare(b.name))
+        if (cancelled) return
+        setStates(list)
+        if (!list.some(s => s.name === stateName)) setStateName(list[0]?.name || '')
+      } catch (err: any) {
+        if (!cancelled) {
+          setStates([])
+          setError(err?.message || 'Could not load states')
+        }
+      } finally {
+        if (!cancelled) setLocationLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [countryCode])
+
+  useEffect(() => {
+    if (!countryCode || !stateCode) {
+      setCities([])
+      return
+    }
+    let cancelled = false
+    ; (async () => {
+      try {
+        setLocationLoading(true)
+        const list = [...await getCitiesOfState(countryCode, stateCode)].sort((a, b) => a.name.localeCompare(b.name))
+        if (cancelled) return
+        setCities(list)
+        if (!list.some(c => c.name === city)) setCity(list[0]?.name || '')
+      } catch (err: any) {
+        if (!cancelled) {
+          setCities([])
+          setError(err?.message || 'Could not load cities')
+        }
+      } finally {
+        if (!cancelled) setLocationLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [countryCode, stateCode])
+
+  function onCountryChange(code: string) {
+    setCountryName(countries.find(c => c.iso2 === code)?.name || '')
+    setStateName('')
+    setCity('')
+    setStates([])
+    setCities([])
+  }
+
+  function onStateChange(code: string) {
+    setStateName(states.find(s => s.iso2 === code)?.name || '')
+    setCity('')
+    setCities([])
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setError('')
+    setSubmitting(true)
+    try {
+      await onSubmit({ limit, country: countryName, state: stateName, city })
+    } catch (err: any) {
+      setError(err.message || 'Could not duplicate campaign')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><form className="modal" onSubmit={submit}>
+    <div className="modalHead"><div><span className="eyebrow">DUPLICATE CAMPAIGN</span><h2>{campaign.name}</h2></div><button type="button" className="close" onClick={onClose}>×</button></div>
+    <p className="sub">A new campaign will start with the same category, search, AI prompt, and sender details. Choose the location and number of leads below.</p>
+    <div className="adminCampaignMeta">
+      <span><b>Category:</b> {campaignCategoryLabel(campaign)}</span>
+      <span><b>Search:</b> {campaign.query}</span>
+      <span><b>Original:</b> {campaignLocationLabel(campaign)} · {campaign.limit} leads</span>
+    </div>
+    <div className="three">
+      <label>Country
+        <select required value={countryCode} onChange={e => onCountryChange(e.target.value)} disabled={!countries.length}>
+          {!countries.length && <option value="">Loading countries…</option>}
+          {countries.map(country => <option key={country.iso2} value={country.iso2}>{country.name}</option>)}
+        </select>
+      </label>
+      <label>State
+        <select required value={stateCode} onChange={e => onStateChange(e.target.value)} disabled={!countryCode || !states.length}>
+          {!states.length && <option value="">{locationLoading ? 'Loading states…' : 'No states found'}</option>}
+          {states.map(st => <option key={st.iso2} value={st.iso2}>{st.name}</option>)}
+        </select>
+      </label>
+      <label>City
+        <select required value={city} onChange={e => setCity(e.target.value)} disabled={!stateCode || !cities.length}>
+          {!cities.length && <option value="">{locationLoading ? 'Loading cities…' : 'No cities found'}</option>}
+          {cities.map(c => <option key={`${c.id}-${c.name}`} value={c.name}>{c.name}</option>)}
+        </select>
+      </label>
+    </div>
+    <label>Maximum leads<select required value={limit} onChange={e => setLimit(Number(e.target.value))}><LeadLimitOptions /></select></label>
+    {error && <div className="error">{error}</div>}
+    <button className="primary full" disabled={submitting || !countryName || !stateName || !city}>{submitting ? <LoaderCircle className="spin" size={17} /> : <Copy size={17} />} {submitting ? 'Starting campaign' : 'Duplicate and start'}</button>
+  </form></div>
 }
 
 function PromptModal({ campaign, onClose }: { campaign: Campaign; onClose: () => void }) {

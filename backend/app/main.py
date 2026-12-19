@@ -68,6 +68,10 @@ class CampaignAuthorizationIn(BaseModel):
 
 class CampaignDuplicateIn(BaseModel):
     limit: int = Field(ge=1, le=MAX_LEADS_PER_CAMPAIGN)
+    # Optional: leave out to keep the original campaign's location.
+    country: Optional[str] = Field(default=None, max_length=100)
+    state: Optional[str] = Field(default=None, max_length=100)
+    city: Optional[str] = Field(default=None, max_length=100)
 
 
 class CampaignIn(BaseModel):
@@ -305,6 +309,10 @@ def duplicate_campaign(campaign_id: str, payload: CampaignDuplicateIn, user=Depe
     doc = {field: source.get(field) or "" for field in DUPLICATED_CAMPAIGN_FIELDS}
     doc["provider"] = doc["provider"] or "apify"
     doc["ai_prompt"] = source.get("ai_prompt") or DEFAULT_AI_PROMPT
+    for field in ("country", "state", "city"):
+        override = (getattr(payload, field) or "").strip()
+        if override:
+            doc[field] = override
     if not all(doc[f] for f in ("query", "city", "sender_name", "sender_email", "sender_phone",
                                 "sender_company", "sender_website", "message_subject")):
         raise HTTPException(400, "This campaign is missing search or sender details and cannot be duplicated.")
