@@ -1,25 +1,33 @@
 import re
+import math
 import uuid
 import asyncio
+import logging
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
+from celery.exceptions import SoftTimeLimitExceeded
 
 from .config import (
     CRAWL_TIMEOUT_SECONDS,
     GEMINI_API_KEY,
     GEMINI_MODEL,
-    MAX_LEADS_PER_CAMPAIGN,
     FORM_FILL_CITY,
     FORM_FILL_CITY_FALLBACKS,
     FORM_FILL_STATE,
     FORM_FILL_COUNTRY,
     FORM_FILL_SERVICES,
     FORM_FILL_SERVICE_TEXT,
+    APIFY_ACTOR_ID,
+    APIFY_FETCH_BUFFER_RATIO,
+    DISCOVERY_CRAWL_CONCURRENCY,
 )
+
+logger = logging.getLogger("leadpilot.campaign")
 
 EMAIL_RE = re.compile(r"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}")
 PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)")
@@ -34,22 +42,74 @@ def pick(item, *keys):
     return ""
 
 
+def _provider_emails(item):
+    """Emails from `email` (string) and `emails` (list or string), best one first."""
+    found = []
+    for key in ("email", "emails"):
+        value = item.get(key)
+        values = value if isinstance(value, (list, tuple)) else [value]
+        for v in values:
+            text = str(v or "").strip()
+            if text and EMAIL_RE.fullmatch(text) and text.lower() not in (e.lower() for e in found):
+                found.append(text)
+    return found
+
+
+def _provider_address(item):
+    address = pick(item, "full_address", "address", "formattedAddress")
+    if address:
+        return str(address).strip()
+    parts = [str(item.get(k) or "").strip() for k in ("street", "neighborhood", "city", "state", "postalCode")]
+    composed = ", ".join(p for p in parts if p)
+    if composed:
+        return composed
+    location = item.get("location")
+    return location.strip() if isinstance(location, str) else ""
+
+
 def normalize_business(item):
     name = pick(item, "name", "title", "businessName", "companyName")
     website = pick(item, "site", "website", "websiteUrl", "url", "domain")
     if website and not str(website).startswith(("http://", "https://")):
         website = "https://" + str(website)
+    emails = _provider_emails(item)
+    try:
+        rating = float(pick(item, "rating", "totalScore")) if pick(item, "rating", "totalScore") != "" else None
+    except (TypeError, ValueError):
+        rating = None
     return {
         "name": str(name or "Unknown business").strip(),
         "website": str(website or "").strip(),
-        "phone": str(pick(item, "phone", "phoneNumber", "telephone") or "").strip(),
-        "email": str(pick(item, "email", "emails") or "").strip(),
-        "address": str(pick(item, "full_address", "address", "formattedAddress", "location") or "").strip(),
+        "phone": str(pick(item, "phone", "phoneInternational", "phoneNumber", "telephone") or "").strip(),
+        "email": emails[0] if emails else "",
+        "provider_emails": emails,
+        "address": _provider_address(item),
         "category": str(pick(item, "type", "category", "categoryName") or "").strip(),
-        "rating": pick(item, "rating", "totalScore"),
+        "rating": rating,
+        "maps_url": str(pick(item, "mapsUrl", "googleMapsUrl", "placeUrl") or "").strip(),
+        "place_id": str(pick(item, "placeId", "place_id", "cid") or "").strip(),
         "source": str(pick(item, "source") or "provider"),
         "raw": item,
     }
+
+
+def is_valid_business(business):
+    """A usable lead needs a real name plus at least one way to identify or reach it."""
+    if not business["name"] or business["name"] == "Unknown business":
+        return False
+    return any(business.get(k) for k in ("website", "phone", "email", "maps_url", "place_id", "address"))
+
+
+def business_keys(business):
+    """Identity keys; a record matching any key already seen is a duplicate."""
+    keys = set()
+    if business.get("place_id"):
+        keys.add("place:" + business["place_id"])
+    key = site_key(business.get("website"))
+    if key:
+        keys.add("site:" + key)
+    keys.add("name:" + business["name"].lower() + "|" + business.get("address", "").lower())
+    return keys
 
 
 SUBMITTED_STATUSES = ("confirmed", "attempted")
@@ -1625,16 +1685,20 @@ def process_campaign(
         {"_id": campaign_id},
         {"$set": {"status": "running", "started_at": datetime.now(timezone.utc), "error": ""}},
     )
+    inserted = 0
     try:
         if provider != "apify":
             raise RuntimeError("Only the Apify provider is supported.")
-        from .providers.apify import search
+        from .providers.apify import search_with_meta
 
-        # Fetch a modest buffer of extras so already-submitted/excluded sites
-        # can be replaced without overloading Apify (large email scrapes time out).
-        fetch_limit = min(MAX_LEADS_PER_CAMPAIGN, max(limit + 5, min(limit * 2, limit + 15)))
+        campaign = campaigns.find_one({"_id": campaign_id}, {"state": 1, "country": 1}) or {}
+        # Extra places replace sites skipped as already submitted, excluded or duplicate.
+        fetch_limit = limit + max(15, math.ceil(limit * max(0.0, APIFY_FETCH_BUFFER_RATIO)))
         try:
-            raw_items = search(query, city, fetch_limit)
+            run = search_with_meta(
+                query, city, fetch_limit,
+                state=campaign.get("state") or "", country=campaign.get("country") or "",
+            )
         except Exception as exc:
             msg = str(exc)
             if "timed out" in msg.lower() or "timeout" in msg.lower():
@@ -1645,79 +1709,125 @@ def process_campaign(
                     "and confirm Apify actor run in the Apify Console."
                 ) from exc
             raise
-        inserted = 0
+        raw_items = run["items"]
+
+        candidates, seen_keys = [], set()
+        invalid_records = duplicate_records = 0
+        for raw in raw_items:
+            if not isinstance(raw, dict):
+                invalid_records += 1
+                continue
+            business = normalize_business(raw)
+            if not is_valid_business(business):
+                invalid_records += 1
+                continue
+            keys = business_keys(business)
+            if keys & seen_keys:
+                duplicate_records += 1
+                continue
+            seen_keys.update(keys)
+            candidates.append(business)
+
+        logger.info(
+            "Campaign %s: actor=%s run_id=%s status=%s total_records=%d valid=%d invalid=%d duplicates=%d limit=%d",
+            campaign_id, APIFY_ACTOR_ID, run["run_id"], run["status"], len(raw_items),
+            len(candidates), invalid_records, duplicate_records, limit,
+        )
+        campaigns.update_one({"_id": campaign_id}, {"$set": {
+            "apify_actor_id": APIFY_ACTOR_ID,
+            "apify_run_id": run["run_id"],
+            "apify_run_status": run["status"],
+            "apify_dataset_id": run["dataset_id"],
+            "found": len(raw_items),
+            "discovered": len(candidates),
+            "invalid_records": invalid_records,
+            "duplicate_records": duplicate_records,
+        }})
+
         queued_submissions = 0
         skipped_already_submitted = 0
-        seen_keys = set()
+        skipped_excluded = 0
+        index = 0
+        with ThreadPoolExecutor(max_workers=DISCOVERY_CRAWL_CONCURRENCY) as pool:
+            while index < len(candidates) and inserted < limit:
+                batch = []
+                while (index < len(candidates) and len(batch) < DISCOVERY_CRAWL_CONCURRENCY
+                       and len(batch) < limit - inserted):
+                    business = candidates[index]
+                    index += 1
+                    # Already filled earlier — do not add a lead; look for another site.
+                    if business["website"] and find_previous_submission(leads, business["website"]):
+                        skipped_already_submitted += 1
+                        campaigns.update_one(
+                            {"_id": campaign_id},
+                            {"$inc": {"already_submitted": 1, "processed": 1}},
+                        )
+                        continue
+                    # Previously found to have no contact form (or unreachable) — never search again.
+                    if business["website"] and is_excluded_site(business["website"]):
+                        skipped_excluded += 1
+                        campaigns.update_one(
+                            {"_id": campaign_id},
+                            {"$inc": {"excluded_no_form": 1, "processed": 1}},
+                        )
+                        continue
+                    batch.append(business)
 
-        for raw in raw_items:
-            if inserted >= limit:
-                break
+                crawls = list(pool.map(_crawl_for_discovery, [b["website"] for b in batch]))
+                for business, crawl in zip(batch, crawls):
+                    emails = sorted(set(business["provider_emails"] + crawl["emails"]))
+                    phones = sorted(set(([business["phone"]] if business["phone"] else []) + crawl["phones"]))
+                    doc = {
+                        "_id": str(uuid.uuid4()), "campaign_id": campaign_id, **business, **crawl,
+                        "site_key": site_key(business["website"]),
+                        "emails": emails, "phones": phones, "created_at": datetime.now(timezone.utc),
+                        "submission_state": "queued" if auto_submit and business["website"] else "not_requested",
+                    }
+                    duplicate_filter = (
+                        {"campaign_id": campaign_id, "site_key": site_key(business["website"])}
+                        if site_key(business["website"]) else
+                        {"campaign_id": campaign_id, "website": business["website"]}
+                        if business["website"] else {"campaign_id": campaign_id, "name": business["name"]}
+                    )
+                    existing = leads.find_one(duplicate_filter)
+                    if existing:
+                        doc_id = existing["_id"]
+                        # Do not submit the same lead twice within a campaign.
+                        if existing.get("submission_state") in ("queued", "processing", "done"):
+                            should_dispatch = False
+                        else:
+                            should_dispatch = auto_submit and bool(business["website"])
+                            if should_dispatch:
+                                leads.update_one({"_id": doc_id}, {"$set": {"submission_state": "queued"}})
+                        saved_inc = 0
+                    else:
+                        leads.insert_one(doc)
+                        doc_id = doc["_id"]
+                        inserted += 1
+                        saved_inc = 1
+                        should_dispatch = auto_submit and bool(business["website"])
 
-            business = normalize_business(raw)
-            key = site_key(business["website"]) or f"name:{business['name'].lower()}"
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
+                    if should_dispatch and submit_dispatcher:
+                        submit_dispatcher(
+                            doc_id, campaign_id, sender or {}, message_template, subject, city,
+                            crawl.get("form_detected_url") or crawl.get("contact_page") or business["website"],
+                            ai_prompt,
+                        )
+                        queued_submissions += 1
 
-            # Already filled earlier — do not add a lead; look for another site.
-            if business["website"] and find_previous_submission(leads, business["website"]):
-                skipped_already_submitted += 1
-                campaigns.update_one(
-                    {"_id": campaign_id},
-                    {"$inc": {"already_submitted": 1}},
-                )
-                continue
-            # Previously found to have no contact form (or unreachable) — never search again.
-            if business["website"] and is_excluded_site(business["website"]):
-                campaigns.update_one({"_id": campaign_id}, {"$inc": {"excluded_no_form": 1}})
-                continue
+                    campaigns.update_one({"_id": campaign_id}, {"$inc": {"processed": 1, "saved": saved_inc}})
 
-            crawl = crawl_website(business["website"]) if business["website"] else {
-                "emails": [], "phones": [], "contact_page": "", "has_contact_form": False,
-                "form_detected_url": "", "form_method": "", "form_submit_status": "no_website",
-                "form_submit_message": "", "crawl_status": "no_website", "crawl_error": "",
-                "website_title": "", "website_summary": "", "website_text": "",
-            }
-            emails = sorted(set(([business["email"]] if business["email"] else []) + crawl["emails"]))
-            phones = sorted(set(([business["phone"]] if business["phone"] else []) + crawl["phones"]))
-            doc = {
-                "_id": str(uuid.uuid4()), "campaign_id": campaign_id, **business, **crawl,
-                "site_key": site_key(business["website"]),
-                "emails": emails, "phones": phones, "created_at": datetime.now(timezone.utc),
-                "submission_state": "queued" if auto_submit and business["website"] else "not_requested",
-            }
-            duplicate_filter = (
-                {"campaign_id": campaign_id, "site_key": site_key(business["website"])}
-                if site_key(business["website"]) else
-                {"campaign_id": campaign_id, "website": business["website"]}
-                if business["website"] else {"campaign_id": campaign_id, "name": business["name"]}
+        logger.info(
+            "Campaign %s: leads_saved=%d submissions_queued=%d skipped_already_submitted=%d "
+            "skipped_excluded=%d unused_candidates=%d",
+            campaign_id, inserted, queued_submissions, skipped_already_submitted,
+            skipped_excluded, len(candidates) - index,
+        )
+        if inserted < limit:
+            logger.warning(
+                "Campaign %s saved %d of %d requested leads; Apify returned %d records (%d valid, unique).",
+                campaign_id, inserted, limit, len(raw_items), len(candidates),
             )
-            existing = leads.find_one(duplicate_filter)
-            if existing:
-                doc_id = existing["_id"]
-                # Do not submit the same lead twice within a campaign.
-                if existing.get("submission_state") in ("queued", "processing", "done"):
-                    should_dispatch = False
-                else:
-                    should_dispatch = auto_submit and bool(business["website"])
-                    if should_dispatch:
-                        leads.update_one({"_id": doc_id}, {"$set": {"submission_state": "queued"}})
-            else:
-                leads.insert_one(doc)
-                doc_id = doc["_id"]
-                inserted += 1
-                should_dispatch = auto_submit and bool(business["website"])
-
-            if should_dispatch and submit_dispatcher:
-                submit_dispatcher(
-                    doc_id, campaign_id, sender or {}, message_template, subject, city,
-                    crawl.get("form_detected_url") or crawl.get("contact_page") or business["website"],
-                    ai_prompt,
-                )
-                queued_submissions += 1
-
-            campaigns.update_one({"_id": campaign_id}, {"$inc": {"processed": 1}})
 
         total = campaigns.find_one({"_id": campaign_id}) or {}
         submission_total = int(total.get("submission_total", 0))
@@ -1732,11 +1842,41 @@ def process_campaign(
         }})
         if submission_total == 0:
             campaigns.update_one({"_id": campaign_id}, {"$set": {"status": "completed"}})
+    except SoftTimeLimitExceeded:
+        # Keep the leads already saved and let queued submissions finish.
+        logger.warning("Campaign %s discovery hit the task time limit after saving %d leads.", campaign_id, inserted)
+        total = campaigns.find_one({"_id": campaign_id}) or {}
+        submission_total = int(total.get("submission_total", 0))
+        campaigns.update_one({"_id": campaign_id}, {"$set": {
+            "status": "processing_submissions" if submission_total else "completed",
+            "discovery_complete": True,
+            "completed_at": None if submission_total else datetime.now(timezone.utc),
+            "saved": inserted,
+            "error": f"Discovery stopped at the time limit after saving {inserted} leads.",
+        }})
     except Exception as exc:
+        logger.exception("Campaign %s discovery failed", campaign_id)
         campaigns.update_one({"_id": campaign_id}, {"$set": {
             "status": "failed", "error": str(exc)[:1000],
             "completed_at": datetime.now(timezone.utc), "discovery_complete": True,
         }})
+
+
+def _crawl_for_discovery(website):
+    if not website:
+        return {
+            "emails": [], "phones": [], "contact_page": "", "has_contact_form": False,
+            "form_detected_url": "", "form_method": "", "form_submit_status": "no_website",
+            "form_submit_message": "", "crawl_status": "no_website", "crawl_error": "",
+            "website_title": "", "website_summary": "", "website_text": "",
+        }
+    try:
+        return crawl_website(website)
+    except Exception as exc:
+        result = _crawl_for_discovery("")
+        result.update({"form_submit_status": "not_requested", "crawl_status": "failed",
+                       "crawl_error": f"{type(exc).__name__}: {str(exc)[:280]}"})
+        return result
 
 
 def process_direct_website(

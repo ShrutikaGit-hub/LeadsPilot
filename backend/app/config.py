@@ -63,6 +63,28 @@ FORM_FILL_SERVICE_TEXT = os.getenv("FORM_FILL_SERVICE_TEXT", "Digital Marketing 
 APIFY_POLL_INTERVAL_SECONDS = int(os.getenv("APIFY_POLL_INTERVAL_SECONDS", "10"))
 APIFY_MAX_WAIT_SECONDS = int(os.getenv("APIFY_MAX_WAIT_SECONDS", "1800"))
 
+# "k-data-lab" = searchTerms/locations/maxPlacesPerSearch schema;
+# "legacy" = searchStringsArray/maxCrawledPlaces schema used by older Maps actors.
+APIFY_ACTOR_INPUT_FORMAT = _env_str("APIFY_ACTOR_INPUT_FORMAT", "k-data-lab").lower()
+APIFY_LANGUAGE = _env_str("APIFY_LANGUAGE", "en") or "en"
+# Optional two-letter code; when empty the campaign's country is sent.
+APIFY_COUNTRY_CODE = _env_str("APIFY_COUNTRY_CODE")
+APIFY_INCLUDE_DETAILS = _env_str("APIFY_INCLUDE_DETAILS", "false").lower() == "true"
+APIFY_SKIP_CLOSED = _env_str("APIFY_SKIP_CLOSED", "true").lower() == "true"
+APIFY_WEBSITE_FILTER = _env_str("APIFY_WEBSITE_FILTER", "any").lower() or "any"
+APIFY_PHONE_FILTER = _env_str("APIFY_PHONE_FILTER", "any").lower() or "any"
+# One Google Maps search stops near 140 places; above this, deepScan is enabled.
+APIFY_DEEP_SCAN_THRESHOLD = int(os.getenv("APIFY_DEEP_SCAN_THRESHOLD", "140"))
+APIFY_MAX_SEARCH_TERMS = int(os.getenv("APIFY_MAX_SEARCH_TERMS", "25"))
+APIFY_PER_SEARCH_OVERFETCH = float(os.getenv("APIFY_PER_SEARCH_OVERFETCH", "1.5"))
+APIFY_FETCH_BUFFER_RATIO = float(os.getenv("APIFY_FETCH_BUFFER_RATIO", "0.5"))
+APIFY_DATASET_PAGE_SIZE = int(os.getenv("APIFY_DATASET_PAGE_SIZE", "1000"))
+APIFY_RUN_ATTEMPTS = max(1, int(os.getenv("APIFY_RUN_ATTEMPTS", "2")))
+
+DISCOVERY_CRAWL_CONCURRENCY = max(1, int(os.getenv("DISCOVERY_CRAWL_CONCURRENCY", "6")))
+# Keep below the Redis visibility_timeout (7200s) so acks_late tasks are not redelivered.
+DISCOVERY_TASK_TIME_LIMIT_SECONDS = int(os.getenv("DISCOVERY_TASK_TIME_LIMIT_SECONDS", "6600"))
+
 JWT_SECRET = os.getenv("JWT_SECRET", "leadpilot-dev-secret-change-me")
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
 

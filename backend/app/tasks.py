@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import traceback
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from datetime import datetime, timezone
@@ -9,7 +10,12 @@ from pymongo import ReturnDocument
 from redis import Redis
 
 from .celery_app import celery_app
-from .config import REDIS_URL, FORM_DOMAIN_COOLDOWN_SECONDS, LEAD_SUBMIT_TIMEOUT_SECONDS
+from .config import (
+    REDIS_URL,
+    FORM_DOMAIN_COOLDOWN_SECONDS,
+    LEAD_SUBMIT_TIMEOUT_SECONDS,
+    DISCOVERY_TASK_TIME_LIMIT_SECONDS,
+)
 from .db import campaigns, leads
 from .services import (
     process_campaign,
@@ -21,9 +27,13 @@ from .services import (
     already_submitted_fields,
     exclude_site,
     NO_FORM_STATUSES,
+    SUBMITTED_STATUSES,
 )
 
 redis_client = Redis.from_url(REDIS_URL, decode_responses=True)
+logger = logging.getLogger("leadpilot.submissions")
+
+FAILED_SUBMIT_STATUSES = ("failed", "timeout", "needs_review")
 
 
 def _dispatch_submission(lead_id, campaign_id, sender, template, subject, city, url, ai_prompt=""):
@@ -38,6 +48,7 @@ def _dispatch_submission(lead_id, campaign_id, sender, template, subject, city, 
         )
     except Exception:
         campaigns.update_one({"_id": campaign_id}, {"$inc": {"submission_total": -1}})
+        logger.exception("Campaign %s: could not queue form submission for lead %s", campaign_id, lead_id)
         raise
 
 
@@ -54,7 +65,11 @@ def _finalize_if_ready(campaign_id):
         }})
 
 
-@celery_app.task(name="app.tasks.run_campaign_task")
+@celery_app.task(
+    name="app.tasks.run_campaign_task",
+    soft_time_limit=DISCOVERY_TASK_TIME_LIMIT_SECONDS,
+    time_limit=DISCOVERY_TASK_TIME_LIMIT_SECONDS + 300,
+)
 def run_campaign_task(campaign_id, query, city, provider, limit, auto_submit,
                       sender, message_template, subject, ai_prompt=""):
     process_campaign(
@@ -84,7 +99,15 @@ def _complete_lead(lead_id, campaign_id, result):
         "submission_state": "done",
         "submission_completed_at": datetime.now(timezone.utc),
     }})
-    campaigns.update_one({"_id": campaign_id}, {"$inc": {"submission_completed": 1}})
+    status = result.get("form_submit_status", "")
+    outcome = (
+        "submission_succeeded" if status in SUBMITTED_STATUSES
+        else "submission_failed" if status in FAILED_SUBMIT_STATUSES
+        else "submission_skipped"
+    )
+    campaigns.update_one({"_id": campaign_id}, {"$inc": {"submission_completed": 1, outcome: 1}})
+    logger.info("Campaign %s lead %s: form submission %s (status=%s)",
+                campaign_id, lead_id, outcome.removeprefix("submission_"), status)
     _finalize_if_ready(campaign_id)
 
 
@@ -147,7 +170,8 @@ def _run_submission_steps(lead_id, campaign_id, sender, template, subject, city,
                 lead_id,
             )
             result["hidden"] = True
-            campaigns.update_one({"_id": campaign_id}, {"$inc": {"saved": -1, "excluded_no_form": 1}})
+            # A missing form is a submission outcome; the scraped lead still counts as saved.
+            campaigns.update_one({"_id": campaign_id}, {"$inc": {"excluded_no_form": 1}})
         return result
 
     location_label = ", ".join(x for x in (city, state, country) if x) or city
@@ -299,6 +323,8 @@ def submit_lead_task(self, lead_id, campaign_id, sender, template, subject, city
         },
     }
 
+    logger.info("Campaign %s lead %s: form submission attempt url=%s", campaign_id, lead_id, submit_url)
+    campaigns.update_one({"_id": campaign_id}, {"$inc": {"submission_attempts": 1}})
     try:
         result, timed_out = _run_steps_with_hard_timeout(
             work_kwargs,
