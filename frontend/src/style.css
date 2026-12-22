@@ -1063,3 +1063,103 @@ a:hover {
     color: #26362d;
     margin: 0 0 14px;
 }
+
+.leadFilters {
+    display: grid;
+    grid-template-columns: 160px 160px minmax(180px, 1fr) auto;
+    gap: 10px;
+    align-items: end;
+    padding: 16px 22px;
+    border-bottom: 1px solid #edf1ee;
+}
+
+.leadFilters label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #53635a;
+}
+
+.leadFilters input,
+.leadFilters select {
+    width: 100%;
+    border: 1px solid #dfe8e2;
+    border-radius: 8px;
+    padding: 9px 10px;
+    font: 400 12px 'DM Sans';
+    color: #26362d;
+    background: white;
+    outline: none;
+}
+
+.leadFilters input:focus,
+.leadFilters select:focus {
+    border-color: #48a982;
+}
+
+.reportLayout {
+    display: grid;
+    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+    gap: 28px;
+    align-items: center;
+    padding: 28px 24px 32px;
+}
+
+.pieChart {
+    width: min(280px, 100%);
+    height: auto;
+    display: block;
+    margin: auto;
+}
+
+.reportLegend {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.reportTotal {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #edf1ee;
+}
+
+.reportTotal span {
+    font-size: 11px;
+    color: #839189;
+}
+
+.reportTotal strong {
+    font: 800 24px Manrope;
+}
+
+.legendRow {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr) auto 42px;
+    gap: 10px;
+    align-items: center;
+    font-size: 13px;
+    color: #3c4a42;
+}
+
+.legendSwatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+
+.legendRow small {
+    color: #8b9991;
+    text-align: right;
+}
+
+@media (max-width: 900px) {
+    .leadFilters,
+    .reportLayout {
+        grid-template-columns: 1fr;
+    }
+}

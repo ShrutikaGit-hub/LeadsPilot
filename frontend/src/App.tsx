@@ -1,6 +1,6 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
-import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
+import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
 
 const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
@@ -74,7 +74,19 @@ type Lead = {
   ai_message_error?: string
   form_fields_filled?: string[]
   form_fields_missing?: string[]
+  created_at?: string
+  campaign_name?: string
+  campaign_category?: string
+  campaign_subcategory?: string
+  campaign_city?: string
+  campaign_state?: string
+  campaign_country?: string
+  campaign_created_at?: string
 }
+
+type ReportStatus = { status: string; label: string; count: number }
+type LeadReport = { total: number; statuses: ReportStatus[] }
+type UserTab = 'dashboard' | 'campaigns' | 'leads' | 'report' | 'admin'
 
 type SubcategoryOption = { id: string; label: string; gcid?: string }
 type CategoryOption = { id: string; label: string; subcategories: SubcategoryOption[] }
@@ -165,7 +177,12 @@ export default function App() {
     message_template: '',
   }
   const [form, setForm] = useState(initialForm)
-  const [tab, setTab] = useState<'campaigns' | 'leads' | 'admin'>('campaigns')
+  const [tab, setTab] = useState<UserTab>('dashboard')
+  const [allUserLeads, setAllUserLeads] = useState<Lead[]>([])
+  const [leadReport, setLeadReport] = useState<LeadReport>({ total: 0, statuses: [] })
+  const [filterCampaignId, setFilterCampaignId] = useState('')
+  const [filterFromDate, setFilterFromDate] = useState('')
+  const [filterToDate, setFilterToDate] = useState('')
   const [promptCampaign, setPromptCampaign] = useState<Campaign | null>(null)
   const [duplicateSource, setDuplicateSource] = useState<Campaign | null>(null)
   const selectedCategory = categories.find(c => c.id === form.category) || categories[0]
@@ -178,8 +195,13 @@ export default function App() {
     setCampaigns([])
     setLeads([])
     setSelected('')
+    setAllUserLeads([])
+    setLeadReport({ total: 0, statuses: [] })
+    setFilterCampaignId('')
+    setFilterFromDate('')
+    setFilterToDate('')
     setError('')
-    setTab('campaigns')
+    setTab('dashboard')
   }
 
   function switchAuthMode(mode: typeof authMode) {
@@ -266,7 +288,7 @@ export default function App() {
       localStorage.setItem(TOKEN_KEY, data.token)
       setToken(data.token)
       setUser(data.user)
-      setTab(userIsAdmin(data.user) ? 'admin' : 'campaigns')
+      setTab(userIsAdmin(data.user) ? 'admin' : 'dashboard')
       setAuthForm({ name: '', email: '', password: '', otp: '', confirm: '', role: 'user' })
     } catch (err: any) {
       setAuthError(err.message || 'Authentication failed')
@@ -330,7 +352,7 @@ export default function App() {
         }))
       }
 
-      if (tab === 'leads') {
+      if (tab === 'campaigns') {
         const activeId = selected || cs[0]?.id || ''
         if (!selected && activeId) setSelected(activeId)
         if (activeId) {
@@ -343,6 +365,23 @@ export default function App() {
       } else {
         setLeads([])
       }
+
+      if (tab === 'leads' || tab === 'report') {
+        const params = new URLSearchParams()
+        if (filterCampaignId) params.set('campaign_id', filterCampaignId)
+        if (filterFromDate) params.set('from_date', filterFromDate)
+        if (filterToDate) params.set('to_date', filterToDate)
+        const query = params.toString() ? `?${params}` : ''
+        if (tab === 'leads') {
+          const lr = await fetch(`${API}/leads${query}`, { headers: authHeaders(token, false) })
+          if (lr.ok) setAllUserLeads(await lr.json())
+          else setAllUserLeads([])
+        } else {
+          const rr = await fetch(`${API}/leads/report${query}`, { headers: authHeaders(token, false) })
+          if (rr.ok) setLeadReport(await rr.json())
+          else setLeadReport({ total: 0, statuses: [] })
+        }
+      }
     } catch (e: any) {
       setError(e.message)
     }
@@ -350,7 +389,7 @@ export default function App() {
 
   useEffect(() => {
     if (token && user) load()
-  }, [selected, tab, token, user])
+  }, [selected, tab, token, user, filterCampaignId, filterFromDate, filterToDate])
 
   useEffect(() => {
     let cancelled = false
@@ -534,19 +573,27 @@ export default function App() {
   }
   function selectCampaign(id: string) {
     setSelected(id)
-    setTab('leads')
+    setTab('campaigns')
   }
 
-  function showAllLeads() {
+  function showAllCampaigns() {
     if (!selected && campaigns.length) setSelected(campaigns[0].id)
-    setTab('leads')
+    setTab('campaigns')
+  }
+
+  function leadFilterQuery() {
+    const params = new URLSearchParams()
+    if (filterCampaignId) params.set('campaign_id', filterCampaignId)
+    if (filterFromDate) params.set('from_date', filterFromDate)
+    if (filterToDate) params.set('to_date', filterToDate)
+    return params.toString() ? `?${params}` : ''
   }
 
   async function exportExcel(campaignId?: string) {
     try {
       const endpoint = campaignId
         ? `${API}/campaigns/${campaignId}/leads/export.xlsx`
-        : `${API}/leads/export.xlsx`
+        : `${API}/leads/export.xlsx${leadFilterQuery()}`
       const response = await fetch(endpoint, { headers: authHeaders(token, false) })
       if (!response.ok) throw new Error('Could not export Excel file')
       const blob = await response.blob()
@@ -647,8 +694,10 @@ export default function App() {
         <button className={`nav ${tab === 'admin' ? 'active' : ''}`} onClick={() => setTab('admin')}><ShieldCheck size={17} /> Admin dashboard</button>
       </> : <>
         <div className="navLabel">WORKSPACE</div>
-        <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={() => setTab('campaigns')}><LayoutDashboard size={17} /> Campaigns</button>
-        <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={showAllLeads}><Users size={17} /> All leads</button>
+        <button className={`nav ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}><LayoutDashboard size={17} /> Dashboard</button>
+        <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={showAllCampaigns}><Building2 size={17} /> All Campaigns</button>
+        <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={() => setTab('leads')}><Users size={17} /> All Leads</button>
+        <button className={`nav ${tab === 'report' ? 'active' : ''}`} onClick={() => setTab('report')}><PieChartIcon size={17} /> Report</button>
       </>}
       <div className="sidebarBottom">
         <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}{isAdmin ? ' · Admin' : ''}</b><small>{user.email}</small></div></div>
@@ -657,11 +706,11 @@ export default function App() {
       </div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : 'LEAD GENERATION'}</span><h1>{isAdmin ? 'Admin dashboard' : tab === 'campaigns' ? 'Campaign workspace' : 'Lead directory'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}</div></header>
+      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : 'LEAD GENERATION'}</span><h1>{isAdmin ? 'Admin dashboard' : tab === 'dashboard' ? 'Dashboard' : tab === 'campaigns' ? 'All campaigns' : tab === 'leads' ? 'All leads' : 'Report'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}</div></header>
       {error && <div className="error">{error}</div>}
       {isAdmin ? <AdminDashboard token={token} onUnauthorized={logout} /> : <>
       <section className="stats"><div className="stat"><span>Campaigns</span><strong>{campaigns.length}</strong><small><LayoutDashboard size={14} /> Your campaigns</small></div><div className="stat"><span>Leads saved</span><strong>{allLeads}</strong><small><Users size={14} /> Across campaigns</small></div><div className="stat"><span>Active campaigns</span><strong>{campaigns.filter(c => ['running', 'queued', 'processing_submissions'].includes(c.status)).length}</strong><small><Activity size={14} /> Processing now</small></div><div className="stat"><span>Provider status</span><strong className="providerValue">{health?.providers?.apify ? 'Apify' : 'Not configured'}</strong><small><Globe2 size={14} /> API credentials</small></div></section>
-      {tab === 'campaigns' ? <section className="panel campaignListPanel">
+      {tab === 'dashboard' ? <section className="panel campaignListPanel">
         <div className="panelHead"><div><h2>Campaigns</h2><p>Only campaigns you created appear here.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
         {campaigns.length === 0 ? <div className="empty"><div className="emptyIcon"><Search size={24} /></div><h3>No campaigns yet</h3><p>Create your first campaign with category, location, and AI prompt.</p><button className="primary" onClick={() => setShowForm(true)}><Plus size={16} /> Create campaign</button></div> : <div className="campaignItems">{campaigns.map(c => <div key={c.id} className="campaignItem">
           <span className="campaignItemTop"><b>{c.name}</b><span className={`pill ${c.status}`}>{c.status}</span></span>
@@ -673,9 +722,9 @@ export default function App() {
           </div>
           {c.error && <small className="errorText">{c.error}</small>}
         </div>)}</div>}
-      </section> : <div className="campaignWorkspace">
+      </section> : tab === 'campaigns' ? <div className="campaignWorkspace">
         <section className="panel campaignListPanel">
-          <div className="panelHead"><div><h2>Campaigns</h2><p>Select a campaign to view its leads.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
+          <div className="panelHead"><div><h2>All campaigns</h2><p>Select a campaign to view its leads.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
           {campaigns.length === 0 ? <div className="empty"><h3>No campaigns yet</h3><p>Create a campaign first.</p></div> : <div className="campaignItems">{campaigns.map(c => <button type="button" key={c.id} onClick={() => setSelected(c.id)} className={`campaignItem ${selected === c.id ? 'selected' : ''}`}>
             <span className="campaignItemTop"><b>{c.name}</b><span className={`pill ${c.status}`}>{c.status}</span></span>
             <small>{campaignCategoryLabel(c)} · {campaignLocationLabel(c)}</small>
@@ -691,7 +740,33 @@ export default function App() {
           </div>}</div>
           {selectedCampaign ? <LeadTable leads={leads} /> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
         </section>
-      </div>}
+      </div> : tab === 'leads' ? <section className="panel campaignLeadsPanel">
+        <div className="panelHead"><div><h2>All leads</h2><p>Every lead saved across your campaigns. Filter by date and campaign name.</p></div>
+          <button className="secondary" onClick={() => exportExcel()}><Download size={15} /> Export Excel</button>
+        </div>
+        <LeadFilters
+          campaigns={campaigns}
+          campaignId={filterCampaignId}
+          fromDate={filterFromDate}
+          toDate={filterToDate}
+          onCampaignId={setFilterCampaignId}
+          onFromDate={setFilterFromDate}
+          onToDate={setFilterToDate}
+        />
+        <LeadTable leads={allUserLeads} showCampaignMeta />
+      </section> : <section className="panel">
+        <div className="panelHead"><div><h2>Submission report</h2><p>Lead outcomes across your campaigns. Filter by date and campaign name.</p></div></div>
+        <LeadFilters
+          campaigns={campaigns}
+          campaignId={filterCampaignId}
+          fromDate={filterFromDate}
+          toDate={filterToDate}
+          onCampaignId={setFilterCampaignId}
+          onFromDate={setFilterFromDate}
+          onToDate={setFilterToDate}
+        />
+        <ReportChart report={leadReport} />
+      </section>}
       </>}
       <footer><CircleHelp size={14} /> LeadPilot collects publicly available business information. Each lead submit has a {Math.round((config.lead_submit_timeout_seconds || 300) / 60)}-minute timeout.</footer>
     </main>
@@ -1117,7 +1192,103 @@ function submissionStatusLabel(status?: string) {
   if (status === 'attempted') return 'Attempted'
   if (status === 'needs_review') return 'Needs review'
   if (status === 'timeout') return 'Timed out'
+  if (status === 'skipped') return 'Skipped'
+  if (status === 'failed') return 'Failed'
+  if (status === 'already_submitted') return 'Already submitted'
+  if (status === 'no_form') return 'No form'
+  if (status === 'no_website') return 'No website'
+  if (status === 'submitted') return 'Submitted'
   return (status || 'not requested').split('_').join(' ')
+}
+
+function campaignLeadLocation(lead: Lead) {
+  return [lead.campaign_city, lead.campaign_state, lead.campaign_country].filter(Boolean).join(', ') || '—'
+}
+
+function campaignLeadCategory(lead: Lead) {
+  if (lead.campaign_subcategory && lead.campaign_category) return `${lead.campaign_category} › ${lead.campaign_subcategory}`
+  return lead.campaign_subcategory || lead.campaign_category || '—'
+}
+
+function LeadFilters({ campaigns, campaignId, fromDate, toDate, onCampaignId, onFromDate, onToDate }: {
+  campaigns: Campaign[]
+  campaignId: string
+  fromDate: string
+  toDate: string
+  onCampaignId: (value: string) => void
+  onFromDate: (value: string) => void
+  onToDate: (value: string) => void
+}) {
+  return <div className="leadFilters">
+    <label>From date<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
+    <label>To date<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
+    <label>Campaign name
+      <select value={campaignId} onChange={e => onCampaignId(e.target.value)}>
+        <option value="">All campaigns</option>
+        {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
+    </label>
+    {(campaignId || fromDate || toDate) && <button type="button" className="secondary" onClick={() => { onCampaignId(''); onFromDate(''); onToDate('') }}>Clear filters</button>}
+  </div>
+}
+
+const REPORT_COLORS: Record<string, string> = {
+  confirmed: '#16845c',
+  attempted: '#3269a8',
+  failed: '#c15f47',
+  skipped: '#c4922a',
+  timeout: '#a15c38',
+  needs_review: '#6c7c87',
+  already_submitted: '#5b8f78',
+  no_form: '#93a29b',
+  no_website: '#b0b8b4',
+  not_requested: '#c5cdc8',
+}
+
+function reportColor(status: string, index: number) {
+  return REPORT_COLORS[status] || ['#7c6bb0', '#3d8b8b', '#b06b7c', '#6b8fb0'][index % 4]
+}
+
+function ReportChart({ report }: { report: LeadReport }) {
+  const slices = report.statuses.filter(item => item.count > 0)
+  if (!report.total || !slices.length) {
+    return <div className="empty compact"><PieChartIcon size={24} /><h3>No report data</h3><p>Leads matching these filters will appear in the chart.</p></div>
+  }
+  return <div className="reportLayout">
+    <PieChart slices={slices.map((item, index) => ({ label: item.label, value: item.count, color: reportColor(item.status, index) }))} total={report.total} />
+    <div className="reportLegend">
+      <div className="reportTotal"><span>Total leads</span><strong>{report.total}</strong></div>
+      {slices.map((item, index) => <div key={item.status} className="legendRow">
+        <span className="legendSwatch" style={{ background: reportColor(item.status, index) }}></span>
+        <span>{item.label}</span>
+        <b>{item.count}</b>
+        <small>{Math.round((item.count / report.total) * 100)}%</small>
+      </div>)}
+    </div>
+  </div>
+}
+
+function PieChart({ slices, total }: { slices: { label: string; value: number; color: string }[]; total: number }) {
+  const cx = 130
+  const cy = 130
+  const r = 108
+  let angle = -Math.PI / 2
+  const paths = slices.map(slice => {
+    const portion = slice.value / total
+    const sweep = portion * Math.PI * 2
+    const start = angle
+    angle += sweep
+    if (portion >= 0.999) {
+      return <circle key={slice.label} cx={cx} cy={cy} r={r} fill={slice.color} />
+    }
+    const x1 = cx + r * Math.cos(start)
+    const y1 = cy + r * Math.sin(start)
+    const x2 = cx + r * Math.cos(angle)
+    const y2 = cy + r * Math.sin(angle)
+    const large = sweep > Math.PI ? 1 : 0
+    return <path key={slice.label} d={`M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`} fill={slice.color} />
+  })
+  return <svg className="pieChart" viewBox="0 0 260 260" role="img" aria-label="Lead status pie chart">{paths}</svg>
 }
 
 function submissionPillClass(status?: string) {
@@ -1161,7 +1332,7 @@ function LeadPopover({ hover, onEnter, onLeave }: { hover: LeadHover; onEnter: (
   </div>
 }
 
-function LeadTable({ leads }: { leads: Lead[] }) {
+function LeadTable({ leads, showCampaignMeta = false }: { leads: Lead[]; showCampaignMeta?: boolean }) {
   const [hover, setHover] = useState<LeadHover | null>(null)
   const hideTimer = useRef<number | undefined>(undefined)
 
@@ -1193,6 +1364,10 @@ function LeadTable({ leads }: { leads: Lead[] }) {
       <table>
         <thead>
           <tr>
+            {showCampaignMeta && <th>DATE</th>}
+            {showCampaignMeta && <th>CAMPAIGN</th>}
+            {showCampaignMeta && <th>CATEGORY</th>}
+            {showCampaignMeta && <th>LOCATION</th>}
             <th>BUSINESS</th>
             <th>WEBSITE</th>
             <th>SUBMISSION STATUS</th>
@@ -1203,6 +1378,10 @@ function LeadTable({ leads }: { leads: Lead[] }) {
         <tbody>
           {leads.map(l => (
             <tr key={l.id} className={`leadRow ${hover?.lead.id === l.id ? 'hovered' : ''}`} onMouseEnter={e => showLead(l, e)} onMouseLeave={scheduleHide}>
+              {showCampaignMeta && <td>{formatDate(l.created_at)}</td>}
+              {showCampaignMeta && <td><b>{l.campaign_name || '—'}</b></td>}
+              {showCampaignMeta && <td>{campaignLeadCategory(l)}</td>}
+              {showCampaignMeta && <td>{campaignLeadLocation(l)}</td>}
               <td><b>{l.name}</b></td>
               <td>{l.website ? <a href={l.website} target="_blank" rel="noreferrer">{websiteHost(l.website)}</a> : '—'}</td>
               <td>

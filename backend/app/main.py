@@ -1,7 +1,7 @@
 import re
 import uuid
 from io import BytesIO
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -493,19 +493,124 @@ def _lead_workbook(rows, filename):
     )
 
 
-def _user_campaign_ids(user_id: str):
-    return [item["_id"] for item in campaigns.find({"user_id": user_id}, {"_id": 1})]
+CAMPAIGN_META_FIELDS = {
+    "_id": 1, "name": 1, "category": 1, "subcategory": 1, "branch": 1,
+    "city": 1, "state": 1, "country": 1, "created_at": 1, "query": 1,
+}
+
+STATUS_LABELS = {
+    "confirmed": "Confirmed",
+    "attempted": "Attempted",
+    "failed": "Failed",
+    "skipped": "Skipped",
+    "timeout": "Timed out",
+    "needs_review": "Needs review",
+    "already_submitted": "Already submitted",
+    "no_form": "No form",
+    "no_website": "No website",
+    "not_requested": "Not requested",
+    "dry_run": "Dry run",
+    "submitted": "Submitted",
+}
+
+
+def _parse_day(value: Optional[str], end: bool = False):
+    if not value or not str(value).strip():
+        return None
+    try:
+        day = datetime.strptime(str(value).strip()[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(400, "Dates must use YYYY-MM-DD.")
+    return day + timedelta(days=1) if end else day
+
+
+def _campaign_id_candidates(campaign_id: str):
+    ids = [campaign_id]
+    if ObjectId.is_valid(campaign_id):
+        ids.append(ObjectId(campaign_id))
+    return ids
+
+
+def _user_lead_query(
+    user_id: str,
+    campaign_id: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+):
+    campaign_docs = list(campaigns.find({"user_id": user_id}, CAMPAIGN_META_FIELDS))
+    campaign_map = {str(item["_id"]): item for item in campaign_docs}
+    ids = [item["_id"] for item in campaign_docs]
+    if campaign_id:
+        if campaign_id not in campaign_map:
+            raise HTTPException(404, "Campaign not found")
+        ids = _campaign_id_candidates(campaign_id)
+    query: dict = {"campaign_id": {"$in": ids}, **VISIBLE} if ids else {"_id": {"$in": []}}
+    created = {}
+    start = _parse_day(from_date)
+    end = _parse_day(to_date, end=True)
+    if start:
+        created["$gte"] = start
+    if end:
+        created["$lt"] = end
+    if created:
+        query["created_at"] = created
+    return query, campaign_map
+
+
+def _enrich_lead(doc, campaign_map):
+    row = serialize(doc)
+    campaign = campaign_map.get(str(doc.get("campaign_id", "")), {})
+    row["campaign_name"] = campaign.get("name", "")
+    row["campaign_category"] = campaign.get("category") or campaign.get("branch", "")
+    row["campaign_subcategory"] = campaign.get("subcategory", "")
+    row["campaign_city"] = campaign.get("city", "")
+    row["campaign_state"] = campaign.get("state", "")
+    row["campaign_country"] = campaign.get("country", "")
+    created = campaign.get("created_at")
+    row["campaign_created_at"] = created.isoformat() if hasattr(created, "isoformat") else created
+    return row
 
 
 @app.get("/api/leads")
-def all_leads(limit: int = Query(default=1000, ge=1, le=10000), user=Depends(get_current_user)):
-    ids = _user_campaign_ids(str(user["_id"]))
-    if not ids:
-        return []
+def all_leads(
+    limit: int = Query(default=1000, ge=1, le=10000),
+    campaign_id: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    user=Depends(get_current_user),
+):
+    query, campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date)
     return [
-        serialize(x)
-        for x in leads.find({"campaign_id": {"$in": ids}, **VISIBLE}).sort("created_at", -1).limit(limit)
+        _enrich_lead(x, campaign_map)
+        for x in leads.find(query).sort("created_at", -1).limit(limit)
     ]
+
+
+@app.get("/api/leads/report")
+def leads_report(
+    campaign_id: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    user=Depends(get_current_user),
+):
+    query, _campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date)
+    grouped = list(leads.aggregate([
+        {"$match": query},
+        {"$group": {"_id": {"$ifNull": ["$form_submit_status", "not_requested"]}, "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+    ]))
+    statuses = []
+    total = 0
+    for row in grouped:
+        status = str(row.get("_id") or "not_requested")
+        count = int(row.get("count") or 0)
+        total += count
+        statuses.append({
+            "status": status,
+            "label": STATUS_LABELS.get(status, status.replace("_", " ").title()),
+            "count": count,
+        })
+    return {"total": total, "statuses": statuses}
 
 
 def _apply_campaign_meta(row, campaign):
@@ -551,8 +656,17 @@ def export_campaign_leads(campaign_id: str, user=Depends(get_current_user)):
 
 
 @app.get("/api/leads/export.xlsx")
-def export_all_leads(user=Depends(get_current_user)):
-    return _export_campaigns({"user_id": str(user["_id"])}, "leadpilot-all-leads.xlsx")
+def export_all_leads(
+    campaign_id: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    user=Depends(get_current_user),
+):
+    query, campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date)
+    rows = list(leads.find(query).sort("created_at", -1))
+    for row in rows:
+        _apply_campaign_meta(row, campaign_map.get(str(row.get("campaign_id", "")), {}))
+    return _lead_workbook(rows, "leadpilot-all-leads.xlsx")
 
 
 # ---------------------------------------------------------------- Admin
