@@ -543,7 +543,7 @@ def _lead_workbook(rows, filename):
             lead.get("generated_message", ""),
             lead.get("ai_message_status", ""),
             lead.get("ai_message_error", ""),
-            lead.get("form_submit_status", ""),
+            _display_status(lead.get("form_submit_status")) if lead.get("form_submit_status") else "",
             lead.get("form_submit_message", ""),
             lead.get("submit_page_message") or lead.get("form_submit_message", ""),
             _join_list(lead.get("form_fields_filled")),
@@ -579,15 +579,31 @@ STATUS_LABELS = {
     "attempted": "Attempted",
     "failed": "Failed",
     "skipped": "Skipped",
-    "timeout": "Timed out",
     "needs_review": "Needs review",
-    "already_submitted": "Already submitted",
     "no_form": "No form",
     "no_website": "No website",
     "not_requested": "Not requested",
     "dry_run": "Dry run",
     "submitted": "Submitted",
 }
+
+# "Timed out" and "Already submitted" are no longer shown as separate statuses. Leads that still
+# carry them are treated as Failed / Skipped in filters, reports and exports (stored data is untouched).
+STATUS_ALIASES = {"timeout": "failed", "already_submitted": "skipped"}
+
+
+def _display_status(status) -> str:
+    value = status or "not_requested"
+    return STATUS_ALIASES.get(value, value)
+
+
+def _expand_status_filter(statuses):
+    """Selecting 'failed' / 'skipped' must also match the legacy statuses folded into them."""
+    expanded = set(statuses)
+    for legacy, shown in STATUS_ALIASES.items():
+        if shown in expanded:
+            expanded.add(legacy)
+    return list(expanded)
 
 
 def _parse_day(value: Optional[str], end: bool = False):
@@ -629,7 +645,7 @@ def _user_lead_query(
     query: dict = {"campaign_id": {"$in": ids}, **VISIBLE} if ids else {"_id": {"$in": []}}
     if status and status.strip():
         statuses = [x.strip() for x in status.split(",") if x.strip()]
-        conditions = [{"form_submit_status": {"$in": statuses}}]
+        conditions = [{"form_submit_status": {"$in": _expand_status_filter(statuses)}}]
         if "not_requested" in statuses:
             conditions.append({"form_submit_status": {"$in": [None, ""]}})
             conditions.append({"form_submit_status": {"$exists": False}})
@@ -691,17 +707,21 @@ def leads_report(
         {"$group": {"_id": {"$ifNull": ["$form_submit_status", "not_requested"]}, "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
     ]))
-    statuses = []
+    counts: dict = {}
     total = 0
     for row in grouped:
-        status = str(row.get("_id") or "not_requested")
+        status = _display_status(str(row.get("_id") or "not_requested"))
         count = int(row.get("count") or 0)
         total += count
-        statuses.append({
+        counts[status] = counts.get(status, 0) + count
+    statuses = [
+        {
             "status": status,
             "label": STATUS_LABELS.get(status, status.replace("_", " ").title()),
             "count": count,
-        })
+        }
+        for status, count in sorted(counts.items(), key=lambda item: -item[1])
+    ]
     return {"total": total, "statuses": statuses}
 
 

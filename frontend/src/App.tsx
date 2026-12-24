@@ -768,34 +768,36 @@ export default function App() {
             : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
         </section>
       </div> : tab === 'leads' ? <section className="panel campaignLeadsPanel">
-        <div className="panelHead"><div><h2>All leads</h2><p>Every lead saved across your campaigns. Filter by date, campaign name and submission status.</p></div>
-          <button className="secondary" onClick={() => exportExcel()}><Download size={15} /> Export Excel</button>
+        <div className="panelHead"><div><h2>All leads</h2><p>{allUserLeads.length} lead{allUserLeads.length === 1 ? '' : 's'} across your campaigns</p></div>
+          <AllLeadsFilters
+            campaigns={campaigns}
+            campaignIds={leadCampaignIds}
+            status={leadStatus}
+            fromDate={filterFromDate}
+            toDate={filterToDate}
+            onCampaignIds={setLeadCampaignIds}
+            onStatus={setLeadStatus}
+            onFromDate={setFilterFromDate}
+            onToDate={setFilterToDate}
+          >
+            <button type="button" className="secondary" onClick={() => exportExcel()}><Download size={14} /> Export</button>
+          </AllLeadsFilters>
         </div>
-        <AllLeadsFilters
-          campaigns={campaigns}
-          campaignIds={leadCampaignIds}
-          status={leadStatus}
-          fromDate={filterFromDate}
-          toDate={filterToDate}
-          onCampaignIds={setLeadCampaignIds}
-          onStatus={setLeadStatus}
-          onFromDate={setFilterFromDate}
-          onToDate={setFilterToDate}
-        />
         {allUserLeads.length === 0 && (leadCampaignIds.length || leadStatus || filterFromDate || filterToDate)
           ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>No leads match the selected filters.</p></div>
           : <LeadTable leads={allUserLeads} showCampaignMeta />}
       </section> : <section className="panel reportPanel">
-        <div className="panelHead"><div><h2>Submission report</h2><p>Lead outcomes across your campaigns. Filter by date and campaign name.</p></div></div>
-        <AllLeadsFilters
-          campaigns={campaigns}
-          campaignIds={leadCampaignIds}
-          fromDate={filterFromDate}
-          toDate={filterToDate}
-          onCampaignIds={setLeadCampaignIds}
-          onFromDate={setFilterFromDate}
-          onToDate={setFilterToDate}
-        />
+        <div className="panelHead"><div><h2>Submission report</h2><p>Lead outcomes across your campaigns</p></div>
+          <AllLeadsFilters
+            campaigns={campaigns}
+            campaignIds={leadCampaignIds}
+            fromDate={filterFromDate}
+            toDate={filterToDate}
+            onCampaignIds={setLeadCampaignIds}
+            onFromDate={setFilterFromDate}
+            onToDate={setFilterToDate}
+          />
+        </div>
         <ReportChart report={leadReport} />
       </section>}
       </>}
@@ -1218,14 +1220,22 @@ function AdminDashboard({ token, onUnauthorized }: { token: string; onUnauthoriz
   </>
 }
 
+// "Timed out" and "Already submitted" are no longer shown as statuses; older leads that
+// still carry them are displayed (and filtered/reported) as Failed and Skipped.
+const STATUS_ALIASES: Record<string, string> = { timeout: 'failed', already_submitted: 'skipped' }
+
+function normalizeSubmissionStatus(status?: string) {
+  const value = status || 'not_requested'
+  return STATUS_ALIASES[value] || value
+}
+
 function submissionStatusLabel(status?: string) {
+  status = normalizeSubmissionStatus(status)
   if (status === 'confirmed') return 'Confirmed'
   if (status === 'attempted') return 'Attempted'
   if (status === 'needs_review') return 'Needs review'
-  if (status === 'timeout') return 'Timed out'
   if (status === 'skipped') return 'Skipped'
   if (status === 'failed') return 'Failed'
-  if (status === 'already_submitted') return 'Already submitted'
   if (status === 'no_form') return 'No form'
   if (status === 'no_website') return 'No website'
   if (status === 'submitted') return 'Submitted'
@@ -1246,9 +1256,7 @@ const SUBMISSION_STATUS_OPTIONS = [
   { value: 'attempted', label: 'Attempted' },
   { value: 'failed', label: 'Failed' },
   { value: 'skipped', label: 'Skipped' },
-  { value: 'timeout', label: 'Timed out' },
   { value: 'needs_review', label: 'Needs review' },
-  { value: 'already_submitted', label: 'Already submitted' },
   { value: 'no_form', label: 'No form' },
   { value: 'no_website', label: 'No website' },
   { value: 'not_requested', label: 'Not requested' },
@@ -1259,18 +1267,19 @@ function filterLeadsByNameAndStatus(leads: Lead[], search: string, status: strin
   return leads.filter(l => {
     if (needle && !(l.name || '').toLowerCase().includes(needle)) return false
     if (status) {
-      const current = l.form_submit_status || 'not_requested'
-      if (current !== status) return false
+      if (normalizeSubmissionStatus(l.form_submit_status) !== status) return false
     }
     return true
   })
 }
 
 function StatusSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  return <select value={value} onChange={e => onChange(e.target.value)}>
-    <option value="">All statuses</option>
-    {SUBMISSION_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-  </select>
+  return <label className="inlineField">Status
+    <select value={value} onChange={e => onChange(e.target.value)} aria-label="Submission status">
+      <option value="">All</option>
+      {SUBMISSION_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  </label>
 }
 
 // Dropdown with a checkbox per option (multi-select).
@@ -1320,7 +1329,8 @@ function CheckboxMultiSelect({ options, selected, onChange, placeholder }: {
   </div>
 }
 
-function AllLeadsFilters({ campaigns, campaignIds, status, fromDate, toDate, onCampaignIds, onStatus, onFromDate, onToDate }: {
+// Compact toolbar meant to sit on the same row as a panel heading. `children` render at the end (e.g. Export).
+function AllLeadsFilters({ campaigns, campaignIds, status, fromDate, toDate, onCampaignIds, onStatus, onFromDate, onToDate, children }: {
   campaigns: Campaign[]
   campaignIds: string[]
   // Omit status/onStatus to hide the submission status filter (used on the Report page).
@@ -1331,24 +1341,21 @@ function AllLeadsFilters({ campaigns, campaignIds, status, fromDate, toDate, onC
   onStatus?: (value: string) => void
   onFromDate: (value: string) => void
   onToDate: (value: string) => void
+  children?: React.ReactNode
 }) {
-  const showStatus = !!onStatus
-  const active = campaignIds.length > 0 || (showStatus && status) || fromDate || toDate
-  return <div className={`leadFilters allLeadsFilters ${showStatus ? '' : 'noStatusFilter'}`}>
-    <label>From date<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
-    <label>To date<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
-    <div className="filterField"><span>Campaign name</span>
-      <CheckboxMultiSelect
-        options={campaigns.map(c => ({ value: c.id, label: c.name }))}
-        selected={campaignIds}
-        onChange={onCampaignIds}
-        placeholder="All campaigns"
-      />
-    </div>
-    {onStatus && <label>Submission status<StatusSelect value={status || ''} onChange={onStatus} /></label>}
-    <div className="filterField filterAction">
-      <button type="button" className="secondary" disabled={!active} onClick={() => { onCampaignIds([]); onStatus?.(''); onFromDate(''); onToDate('') }}>Clear filters</button>
-    </div>
+  const active = campaignIds.length > 0 || (!!onStatus && !!status) || !!fromDate || !!toDate
+  return <div className="filterBar">
+    <label className="inlineField">From<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
+    <label className="inlineField">To<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
+    <CheckboxMultiSelect
+      options={campaigns.map(c => ({ value: c.id, label: c.name }))}
+      selected={campaignIds}
+      onChange={onCampaignIds}
+      placeholder="All campaigns"
+    />
+    {onStatus && <StatusSelect value={status || ''} onChange={onStatus} />}
+    <button type="button" className="secondary clearBtn" disabled={!active} title="Clear filters" onClick={() => { onCampaignIds([]); onStatus?.(''); onFromDate(''); onToDate('') }}>Clear</button>
+    {children}
   </div>
 }
 
@@ -1360,14 +1367,14 @@ function CampaignLeadFilters({ search, status, shown, total, onSearch, onStatus 
   onSearch: (value: string) => void
   onStatus: (value: string) => void
 }) {
-  const active = search || status
-  return <div className="leadFilters campaignLeadFilters">
-    <label>Business name<input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search business name" /></label>
-    <label>Submission status<StatusSelect value={status} onChange={onStatus} /></label>
-    <div className="filterField filterAction">
-      <button type="button" className="secondary" disabled={!active} onClick={() => { onSearch(''); onStatus('') }}>Clear filters</button>
-    </div>
-    <small className="filterCount">Showing {shown} of {total}</small>
+  const active = !!search || !!status
+  return <div className="filterRow">
+    <label className="inlineField searchField"><Search size={14} />
+      <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search business name" aria-label="Business name" />
+    </label>
+    <StatusSelect value={status} onChange={onStatus} />
+    <button type="button" className="secondary clearBtn" disabled={!active} title="Clear filters" onClick={() => { onSearch(''); onStatus('') }}>Clear</button>
+    <small className="filterCount">{shown} of {total}</small>
   </div>
 }
 
@@ -1376,9 +1383,7 @@ const REPORT_COLORS: Record<string, string> = {
   attempted: '#3269a8',
   failed: '#c15f47',
   skipped: '#c4922a',
-  timeout: '#a15c38',
   needs_review: '#6c7c87',
-  already_submitted: '#5b8f78',
   no_form: '#93a29b',
   no_website: '#b0b8b4',
   not_requested: '#c5cdc8',
@@ -1475,10 +1480,11 @@ function PieChart({ slices, total, activeLabel, onActive }: {
   </div>
 }
 
-function submissionPillClass(status?: string) {
-  if (['confirmed', 'submitted'].includes(status || '')) return 'completed'
+function submissionPillClass(rawStatus?: string) {
+  const status = normalizeSubmissionStatus(rawStatus)
+  if (['confirmed', 'submitted'].includes(status)) return 'completed'
   if (status === 'attempted') return 'queued'
-  if ((status || '').includes('fail') || status === 'timeout') return 'failed'
+  if (status.includes('fail')) return 'failed'
   return 'queued'
 }
 

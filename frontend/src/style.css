@@ -1064,41 +1064,6 @@ a:hover {
     margin: 0 0 14px;
 }
 
-.leadFilters {
-    display: grid;
-    grid-template-columns: 160px 160px minmax(180px, 1fr) auto;
-    gap: 10px;
-    align-items: end;
-    padding: 16px 22px;
-    border-bottom: 1px solid #edf1ee;
-}
-
-.leadFilters label {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #53635a;
-}
-
-.leadFilters input,
-.leadFilters select {
-    width: 100%;
-    border: 1px solid #dfe8e2;
-    border-radius: 8px;
-    padding: 9px 10px;
-    font: 400 12px 'DM Sans';
-    color: #26362d;
-    background: white;
-    outline: none;
-}
-
-.leadFilters input:focus,
-.leadFilters select:focus {
-    border-color: #48a982;
-}
-
 .reportLayout {
     display: grid;
     grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
@@ -1158,63 +1123,136 @@ a:hover {
 }
 
 @media (max-width: 900px) {
-    .leadFilters,
     .reportLayout {
         grid-template-columns: 1fr;
     }
 }
 
-/* Filter bars: every field shares one baseline and height so rows line up. */
-.leadFilters .filterField {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #53635a;
+/* Compact filter toolbar: sits on the same row as the panel heading and wraps when space runs out. */
+.panelHead {
+    flex-wrap: wrap;
+    gap: 12px 18px;
+}
+
+.panelHead > div:first-child {
+    flex: 1 1 200px;
     min-width: 0;
 }
 
-.leadFilters .filterAction {
+.filterBar {
+    flex: 999 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
 }
 
-.leadFilters input,
-.leadFilters select,
-.leadFilters .multiBtn,
-.leadFilters .secondary {
-    height: 38px;
+.filterBar > * {
+    min-width: 0;
+}
+
+.inlineField {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
     box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid #dfe8e2;
+    border-radius: 8px;
+    background: #fff;
+    font: 600 11px 'DM Sans';
+    color: #7b8b82;
+    white-space: nowrap;
+    transition: border-color .15s, box-shadow .15s;
 }
 
-.leadFilters .secondary {
-    padding: 0 16px;
+.inlineField:focus-within {
+    border-color: #48a982;
+    box-shadow: 0 0 0 3px #48a98221;
+}
+
+.inlineField input,
+.inlineField select {
+    border: 0;
+    outline: none;
+    background: transparent;
+    padding: 0;
+    height: 100%;
+    font: 500 12px 'DM Sans';
+    color: #26362d;
+    min-width: 0;
+}
+
+.inlineField input[type="date"] {
+    width: 118px;
+}
+
+.inlineField input[type="search"] {
+    width: 170px;
+}
+
+.inlineField select {
+    max-width: 150px;
+    cursor: pointer;
+}
+
+.inlineField svg {
+    flex: none;
+    color: #9aa69f;
+}
+
+.filterBar .secondary,
+.filterBar .clearBtn {
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 12px;
     white-space: nowrap;
 }
 
-.leadFilters .secondary:disabled {
-    opacity: .5;
+.clearBtn:disabled {
+    opacity: .45;
     cursor: not-allowed;
     transform: none;
 }
 
-.allLeadsFilters {
-    grid-template-columns: 150px 150px minmax(190px, 1.2fr) minmax(170px, 1fr) auto;
-}
-
-.allLeadsFilters.noStatusFilter {
-    grid-template-columns: 150px 150px minmax(220px, 1fr) auto;
-}
-
-.campaignLeadFilters {
-    grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) auto;
-}
-
 .filterCount {
-    grid-column: 1 / -1;
     color: #8b9991;
     font-size: 11px;
-    margin-top: -2px;
+    white-space: nowrap;
+    padding: 0 2px;
+}
+
+/* Slim toolbar row used under a heading that already holds action buttons. */
+.filterRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 22px;
+    border-bottom: 1px solid #edf1ee;
+    background: #fafdfb;
+}
+
+.filterRow .searchField {
+    flex: 1 1 200px;
+}
+
+.filterRow .inlineField input[type="search"] {
+    width: 100%;
+    flex: 1;
+}
+
+.filterRow .clearBtn {
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 12px;
+}
+
+.filterRow .filterCount {
+    margin-left: auto;
 }
 
 .multiSelect {
@@ -1222,15 +1260,18 @@ a:hover {
 }
 
 .multiBtn {
-    width: 100%;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    height: 34px;
+    box-sizing: border-box;
+    min-width: 150px;
+    max-width: 210px;
     border: 1px solid #dfe8e2;
     border-radius: 8px;
     padding: 0 10px;
-    font: 400 12px 'DM Sans';
+    font: 500 12px 'DM Sans';
     color: #26362d;
     background: #fff;
     cursor: pointer;
@@ -1243,9 +1284,15 @@ a:hover {
     white-space: nowrap;
 }
 
+.multiBtn svg {
+    flex: none;
+    color: #9aa69f;
+}
+
 .multiBtn:focus-visible,
 .multiBtn[aria-expanded="true"] {
     border-color: #48a982;
+    box-shadow: 0 0 0 3px #48a98221;
     outline: none;
 }
 
@@ -1253,9 +1300,9 @@ a:hover {
     position: absolute;
     z-index: 30;
     top: calc(100% + 4px);
-    left: 0;
-    min-width: 100%;
-    max-width: 340px;
+    right: 0;
+    min-width: 220px;
+    max-width: 320px;
     max-height: 260px;
     overflow: auto;
     background: #fff;
@@ -1265,31 +1312,30 @@ a:hover {
     padding: 6px;
 }
 
-.leadFilters .multiOption {
-    flex-direction: row;
+.multiOption {
+    display: flex;
     align-items: center;
     gap: 9px;
     padding: 8px 9px;
     border-radius: 7px;
-    font-weight: 500;
-    font-size: 12px;
+    font: 500 12px 'DM Sans';
     color: #26362d;
     cursor: pointer;
 }
 
-.leadFilters .multiOption:hover {
+.multiOption:hover {
     background: #f1faf5;
 }
 
-.leadFilters .multiOption input {
+.multiOption input {
     width: 15px;
     height: 15px;
-    padding: 0;
+    margin: 0;
     flex: none;
     accent-color: #16845c;
 }
 
-.leadFilters .multiOption span {
+.multiOption span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1301,22 +1347,22 @@ a:hover {
     margin-bottom: 4px;
 }
 
-/* Let the filter dropdown extend past the panel edge instead of being clipped. */
-.campaignLeadsPanel {
+/* Let dropdowns extend past the panel edge instead of being clipped. */
+.campaignLeadsPanel,
+.reportPanel {
     overflow: visible;
 }
 
-.campaignLeadsPanel .panelHead {
+.campaignLeadsPanel .panelHead,
+.reportPanel .panelHead {
     border-radius: 16px 16px 0 0;
-    flex-wrap: wrap;
-    gap: 12px;
 }
 
 .campaignLeadsPanel .tableWrap {
     border-radius: 0 0 16px 16px;
 }
 
-/* Action buttons stay on a single aligned row (they wrap under the title when space is tight). */
+/* Action buttons stay on one aligned row; the whole row drops under the title when space is tight. */
 .campaignLeadsPanel .campaignActions {
     flex-wrap: nowrap;
 }
@@ -1325,26 +1371,14 @@ a:hover {
     white-space: nowrap;
 }
 
-.reportPanel {
-    overflow: visible;
-}
-
-.reportPanel .panelHead {
-    border-radius: 16px 16px 0 0;
-}
-
-@media (max-width: 1100px) {
-    .allLeadsFilters,
-    .allLeadsFilters.noStatusFilter {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
 @media (max-width: 700px) {
-    .allLeadsFilters,
-    .allLeadsFilters.noStatusFilter,
-    .campaignLeadFilters {
-        grid-template-columns: 1fr;
+    .filterBar {
+        justify-content: flex-start;
+    }
+
+    .multiMenu {
+        right: auto;
+        left: 0;
     }
 }
 
@@ -1552,8 +1586,6 @@ tbody tr:hover { background: #f1faf5; }
 .authBrand b { color: var(--ink); }
 
 /* Filters, inputs */
-.leadFilters { background: #fafdfb; }
-.leadFilters input:focus, .leadFilters select:focus,
 .adminFilters input:focus, .adminFilters select:focus { box-shadow: 0 0 0 3px #48a98221; }
 
 /* Pie chart */
