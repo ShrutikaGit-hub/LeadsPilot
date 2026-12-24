@@ -1,6 +1,6 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
-import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
+import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users, ChevronDown } from 'lucide-react'
 
 const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
@@ -180,9 +180,14 @@ export default function App() {
   const [tab, setTab] = useState<UserTab>('dashboard')
   const [allUserLeads, setAllUserLeads] = useState<Lead[]>([])
   const [leadReport, setLeadReport] = useState<LeadReport>({ total: 0, statuses: [] })
-  const [filterCampaignId, setFilterCampaignId] = useState('')
   const [filterFromDate, setFilterFromDate] = useState('')
   const [filterToDate, setFilterToDate] = useState('')
+  // "All leads" tab: multi-select campaigns + submission status.
+  const [leadCampaignIds, setLeadCampaignIds] = useState<string[]>([])
+  const [leadStatus, setLeadStatus] = useState('')
+  // "All campaigns" tab: business-name search + submission status for the selected campaign's leads.
+  const [campLeadSearch, setCampLeadSearch] = useState('')
+  const [campLeadStatus, setCampLeadStatus] = useState('')
   const [promptCampaign, setPromptCampaign] = useState<Campaign | null>(null)
   const [duplicateSource, setDuplicateSource] = useState<Campaign | null>(null)
   const selectedCategory = categories.find(c => c.id === form.category) || categories[0]
@@ -197,9 +202,12 @@ export default function App() {
     setSelected('')
     setAllUserLeads([])
     setLeadReport({ total: 0, statuses: [] })
-    setFilterCampaignId('')
     setFilterFromDate('')
     setFilterToDate('')
+    setLeadCampaignIds([])
+    setLeadStatus('')
+    setCampLeadSearch('')
+    setCampLeadStatus('')
     setError('')
     setTab('dashboard')
   }
@@ -368,7 +376,12 @@ export default function App() {
 
       if (tab === 'leads' || tab === 'report') {
         const params = new URLSearchParams()
-        if (filterCampaignId) params.set('campaign_id', filterCampaignId)
+        if (tab === 'leads') {
+          if (leadCampaignIds.length) params.set('campaign_ids', leadCampaignIds.join(','))
+          if (leadStatus) params.set('status', leadStatus)
+        } else if (leadCampaignIds.length) {
+          params.set('campaign_ids', leadCampaignIds.join(','))
+        }
         if (filterFromDate) params.set('from_date', filterFromDate)
         if (filterToDate) params.set('to_date', filterToDate)
         const query = params.toString() ? `?${params}` : ''
@@ -389,7 +402,7 @@ export default function App() {
 
   useEffect(() => {
     if (token && user) load()
-  }, [selected, tab, token, user, filterCampaignId, filterFromDate, filterToDate])
+  }, [selected, tab, token, user, filterFromDate, filterToDate, leadCampaignIds, leadStatus])
 
   useEffect(() => {
     let cancelled = false
@@ -583,7 +596,8 @@ export default function App() {
 
   function leadFilterQuery() {
     const params = new URLSearchParams()
-    if (filterCampaignId) params.set('campaign_id', filterCampaignId)
+    if (leadCampaignIds.length) params.set('campaign_ids', leadCampaignIds.join(','))
+    if (leadStatus) params.set('status', leadStatus)
     if (filterFromDate) params.set('from_date', filterFromDate)
     if (filterToDate) params.set('to_date', filterToDate)
     return params.toString() ? `?${params}` : ''
@@ -687,6 +701,7 @@ export default function App() {
 
   const selectedCampaign = campaigns.find(c => c.id === selected)
   const isAdmin = userIsAdmin(user)
+  const visibleCampaignLeads = filterLeadsByNameAndStatus(leads, campLeadSearch, campLeadStatus)
   return <div className="shell">
     <aside className="sidebar"><div className="brand"><div className="brandIcon"><Activity size={20} /></div><div><b>LeadPilot</b><small>LEAD INTELLIGENCE</small></div></div>
       {isAdmin ? <>
@@ -738,30 +753,46 @@ export default function App() {
             <button className="secondary" onClick={() => setDuplicateSource(selectedCampaign)}><Copy size={15} /> Duplicate</button>
             <button className="secondary" onClick={() => exportExcel(selectedCampaign.id)}><Download size={15} /> Export Excel</button>
           </div>}</div>
-          {selectedCampaign ? <LeadTable leads={leads} /> : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
+          {selectedCampaign && <CampaignLeadFilters
+            search={campLeadSearch}
+            status={campLeadStatus}
+            shown={visibleCampaignLeads.length}
+            total={leads.length}
+            onSearch={setCampLeadSearch}
+            onStatus={setCampLeadStatus}
+          />}
+          {selectedCampaign
+            ? (leads.length && !visibleCampaignLeads.length
+              ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different business name or submission status.</p></div>
+              : <LeadTable leads={visibleCampaignLeads} />)
+            : <div className="empty compact"><Building2 size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
         </section>
       </div> : tab === 'leads' ? <section className="panel campaignLeadsPanel">
-        <div className="panelHead"><div><h2>All leads</h2><p>Every lead saved across your campaigns. Filter by date and campaign name.</p></div>
+        <div className="panelHead"><div><h2>All leads</h2><p>Every lead saved across your campaigns. Filter by date, campaign name and submission status.</p></div>
           <button className="secondary" onClick={() => exportExcel()}><Download size={15} /> Export Excel</button>
         </div>
-        <LeadFilters
+        <AllLeadsFilters
           campaigns={campaigns}
-          campaignId={filterCampaignId}
+          campaignIds={leadCampaignIds}
+          status={leadStatus}
           fromDate={filterFromDate}
           toDate={filterToDate}
-          onCampaignId={setFilterCampaignId}
+          onCampaignIds={setLeadCampaignIds}
+          onStatus={setLeadStatus}
           onFromDate={setFilterFromDate}
           onToDate={setFilterToDate}
         />
-        <LeadTable leads={allUserLeads} showCampaignMeta />
-      </section> : <section className="panel">
+        {allUserLeads.length === 0 && (leadCampaignIds.length || leadStatus || filterFromDate || filterToDate)
+          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>No leads match the selected filters.</p></div>
+          : <LeadTable leads={allUserLeads} showCampaignMeta />}
+      </section> : <section className="panel reportPanel">
         <div className="panelHead"><div><h2>Submission report</h2><p>Lead outcomes across your campaigns. Filter by date and campaign name.</p></div></div>
-        <LeadFilters
+        <AllLeadsFilters
           campaigns={campaigns}
-          campaignId={filterCampaignId}
+          campaignIds={leadCampaignIds}
           fromDate={filterFromDate}
           toDate={filterToDate}
-          onCampaignId={setFilterCampaignId}
+          onCampaignIds={setLeadCampaignIds}
           onFromDate={setFilterFromDate}
           onToDate={setFilterToDate}
         />
@@ -1210,25 +1241,133 @@ function campaignLeadCategory(lead: Lead) {
   return lead.campaign_subcategory || lead.campaign_category || '—'
 }
 
-function LeadFilters({ campaigns, campaignId, fromDate, toDate, onCampaignId, onFromDate, onToDate }: {
+const SUBMISSION_STATUS_OPTIONS = [
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'attempted', label: 'Attempted' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'skipped', label: 'Skipped' },
+  { value: 'timeout', label: 'Timed out' },
+  { value: 'needs_review', label: 'Needs review' },
+  { value: 'already_submitted', label: 'Already submitted' },
+  { value: 'no_form', label: 'No form' },
+  { value: 'no_website', label: 'No website' },
+  { value: 'not_requested', label: 'Not requested' },
+]
+
+function filterLeadsByNameAndStatus(leads: Lead[], search: string, status: string) {
+  const needle = search.trim().toLowerCase()
+  return leads.filter(l => {
+    if (needle && !(l.name || '').toLowerCase().includes(needle)) return false
+    if (status) {
+      const current = l.form_submit_status || 'not_requested'
+      if (current !== status) return false
+    }
+    return true
+  })
+}
+
+function StatusSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return <select value={value} onChange={e => onChange(e.target.value)}>
+    <option value="">All statuses</option>
+    {SUBMISSION_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+  </select>
+}
+
+// Dropdown with a checkbox per option (multi-select).
+function CheckboxMultiSelect({ options, selected, onChange, placeholder }: {
+  options: { value: string; label: string }[]
+  selected: string[]
+  onChange: (values: string[]) => void
+  placeholder: string
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [open])
+
+  const summary = selected.length === 0
+    ? placeholder
+    : selected.length === 1
+      ? options.find(o => o.value === selected[0])?.label || '1 selected'
+      : `${selected.length} campaigns selected`
+
+  function toggle(value: string) {
+    onChange(selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value])
+  }
+
+  return <div className="multiSelect" ref={ref}>
+    <button type="button" className="multiBtn" onClick={() => setOpen(o => !o)} aria-expanded={open}>
+      <span>{summary}</span><ChevronDown size={14} />
+    </button>
+    {open && <div className="multiMenu">
+      {options.length === 0 && <small className="sub">No campaigns yet</small>}
+      {options.length > 0 && <label className="multiOption multiAll">
+        <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} />
+        <span>All campaigns</span>
+      </label>}
+      {options.map(o => <label key={o.value} className="multiOption">
+        <input type="checkbox" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
+        <span>{o.label}</span>
+      </label>)}
+    </div>}
+  </div>
+}
+
+function AllLeadsFilters({ campaigns, campaignIds, status, fromDate, toDate, onCampaignIds, onStatus, onFromDate, onToDate }: {
   campaigns: Campaign[]
-  campaignId: string
+  campaignIds: string[]
+  // Omit status/onStatus to hide the submission status filter (used on the Report page).
+  status?: string
   fromDate: string
   toDate: string
-  onCampaignId: (value: string) => void
+  onCampaignIds: (value: string[]) => void
+  onStatus?: (value: string) => void
   onFromDate: (value: string) => void
   onToDate: (value: string) => void
 }) {
-  return <div className="leadFilters">
+  const showStatus = !!onStatus
+  const active = campaignIds.length > 0 || (showStatus && status) || fromDate || toDate
+  return <div className={`leadFilters allLeadsFilters ${showStatus ? '' : 'noStatusFilter'}`}>
     <label>From date<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
     <label>To date<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
-    <label>Campaign name
-      <select value={campaignId} onChange={e => onCampaignId(e.target.value)}>
-        <option value="">All campaigns</option>
-        {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select>
-    </label>
-    {(campaignId || fromDate || toDate) && <button type="button" className="secondary" onClick={() => { onCampaignId(''); onFromDate(''); onToDate('') }}>Clear filters</button>}
+    <div className="filterField"><span>Campaign name</span>
+      <CheckboxMultiSelect
+        options={campaigns.map(c => ({ value: c.id, label: c.name }))}
+        selected={campaignIds}
+        onChange={onCampaignIds}
+        placeholder="All campaigns"
+      />
+    </div>
+    {onStatus && <label>Submission status<StatusSelect value={status || ''} onChange={onStatus} /></label>}
+    <div className="filterField filterAction">
+      <button type="button" className="secondary" disabled={!active} onClick={() => { onCampaignIds([]); onStatus?.(''); onFromDate(''); onToDate('') }}>Clear filters</button>
+    </div>
+  </div>
+}
+
+function CampaignLeadFilters({ search, status, shown, total, onSearch, onStatus }: {
+  search: string
+  status: string
+  shown: number
+  total: number
+  onSearch: (value: string) => void
+  onStatus: (value: string) => void
+}) {
+  const active = search || status
+  return <div className="leadFilters campaignLeadFilters">
+    <label>Business name<input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search business name" /></label>
+    <label>Submission status<StatusSelect value={status} onChange={onStatus} /></label>
+    <div className="filterField filterAction">
+      <button type="button" className="secondary" disabled={!active} onClick={() => { onSearch(''); onStatus('') }}>Clear filters</button>
+    </div>
+    <small className="filterCount">Showing {shown} of {total}</small>
   </div>
 }
 

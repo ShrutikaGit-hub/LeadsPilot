@@ -612,6 +612,8 @@ def _user_lead_query(
     campaign_id: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    campaign_ids: Optional[str] = None,
+    status: Optional[str] = None,
 ):
     campaign_docs = list(campaigns.find({"user_id": user_id}, CAMPAIGN_META_FIELDS))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
@@ -620,7 +622,18 @@ def _user_lead_query(
         if campaign_id not in campaign_map:
             raise HTTPException(404, "Campaign not found")
         ids = _campaign_id_candidates(campaign_id)
+    elif campaign_ids and campaign_ids.strip():
+        # Comma-separated list; only campaigns owned by this user are honoured.
+        wanted = [x.strip() for x in campaign_ids.split(",") if x.strip()]
+        ids = [campaign_map[x]["_id"] for x in wanted if x in campaign_map]
     query: dict = {"campaign_id": {"$in": ids}, **VISIBLE} if ids else {"_id": {"$in": []}}
+    if status and status.strip():
+        statuses = [x.strip() for x in status.split(",") if x.strip()]
+        conditions = [{"form_submit_status": {"$in": statuses}}]
+        if "not_requested" in statuses:
+            conditions.append({"form_submit_status": {"$in": [None, ""]}})
+            conditions.append({"form_submit_status": {"$exists": False}})
+        query["$or"] = conditions
     created = {}
     start = _parse_day(from_date)
     end = _parse_day(to_date, end=True)
@@ -653,9 +666,11 @@ def all_leads(
     campaign_id: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    campaign_ids: Optional[str] = None,
+    status: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query, campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date)
+    query, campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date, campaign_ids, status)
     return [
         _enrich_lead(x, campaign_map)
         for x in leads.find(query).sort("created_at", -1).limit(limit)
@@ -667,9 +682,10 @@ def leads_report(
     campaign_id: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    campaign_ids: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query, _campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date)
+    query, _campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date, campaign_ids)
     grouped = list(leads.aggregate([
         {"$match": query},
         {"$group": {"_id": {"$ifNull": ["$form_submit_status", "not_requested"]}, "count": {"$sum": 1}}},
@@ -736,9 +752,11 @@ def export_all_leads(
     campaign_id: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    campaign_ids: Optional[str] = None,
+    status: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query, campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date)
+    query, campaign_map = _user_lead_query(str(user["_id"]), campaign_id, from_date, to_date, campaign_ids, status)
     rows = list(leads.find(query).sort("created_at", -1))
     for row in rows:
         _apply_campaign_meta(row, campaign_map.get(str(row.get("campaign_id", "")), {}))

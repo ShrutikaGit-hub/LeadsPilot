@@ -1164,6 +1164,190 @@ a:hover {
     }
 }
 
+/* Filter bars: every field shares one baseline and height so rows line up. */
+.leadFilters .filterField {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #53635a;
+    min-width: 0;
+}
+
+.leadFilters .filterAction {
+    justify-content: flex-end;
+}
+
+.leadFilters input,
+.leadFilters select,
+.leadFilters .multiBtn,
+.leadFilters .secondary {
+    height: 38px;
+    box-sizing: border-box;
+}
+
+.leadFilters .secondary {
+    padding: 0 16px;
+    white-space: nowrap;
+}
+
+.leadFilters .secondary:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.allLeadsFilters {
+    grid-template-columns: 150px 150px minmax(190px, 1.2fr) minmax(170px, 1fr) auto;
+}
+
+.allLeadsFilters.noStatusFilter {
+    grid-template-columns: 150px 150px minmax(220px, 1fr) auto;
+}
+
+.campaignLeadFilters {
+    grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) auto;
+}
+
+.filterCount {
+    grid-column: 1 / -1;
+    color: #8b9991;
+    font-size: 11px;
+    margin-top: -2px;
+}
+
+.multiSelect {
+    position: relative;
+}
+
+.multiBtn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: 1px solid #dfe8e2;
+    border-radius: 8px;
+    padding: 0 10px;
+    font: 400 12px 'DM Sans';
+    color: #26362d;
+    background: #fff;
+    cursor: pointer;
+    text-align: left;
+}
+
+.multiBtn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.multiBtn:focus-visible,
+.multiBtn[aria-expanded="true"] {
+    border-color: #48a982;
+    outline: none;
+}
+
+.multiMenu {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 4px);
+    left: 0;
+    min-width: 100%;
+    max-width: 340px;
+    max-height: 260px;
+    overflow: auto;
+    background: #fff;
+    border: 1px solid #dfe8e2;
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(23, 48, 42, .16);
+    padding: 6px;
+}
+
+.leadFilters .multiOption {
+    flex-direction: row;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 9px;
+    border-radius: 7px;
+    font-weight: 500;
+    font-size: 12px;
+    color: #26362d;
+    cursor: pointer;
+}
+
+.leadFilters .multiOption:hover {
+    background: #f1faf5;
+}
+
+.leadFilters .multiOption input {
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    flex: none;
+    accent-color: #16845c;
+}
+
+.leadFilters .multiOption span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.multiAll {
+    border-bottom: 1px solid #edf1ee;
+    border-radius: 7px 7px 0 0;
+    margin-bottom: 4px;
+}
+
+/* Let the filter dropdown extend past the panel edge instead of being clipped. */
+.campaignLeadsPanel {
+    overflow: visible;
+}
+
+.campaignLeadsPanel .panelHead {
+    border-radius: 16px 16px 0 0;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.campaignLeadsPanel .tableWrap {
+    border-radius: 0 0 16px 16px;
+}
+
+/* Action buttons stay on a single aligned row (they wrap under the title when space is tight). */
+.campaignLeadsPanel .campaignActions {
+    flex-wrap: nowrap;
+}
+
+.campaignActions .secondary {
+    white-space: nowrap;
+}
+
+.reportPanel {
+    overflow: visible;
+}
+
+.reportPanel .panelHead {
+    border-radius: 16px 16px 0 0;
+}
+
+@media (max-width: 1100px) {
+    .allLeadsFilters,
+    .allLeadsFilters.noStatusFilter {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 700px) {
+    .allLeadsFilters,
+    .allLeadsFilters.noStatusFilter,
+    .campaignLeadFilters {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* ===== Visual refresh ===== */
 :root {
     --brand: #16845c;
