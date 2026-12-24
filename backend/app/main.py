@@ -15,7 +15,7 @@ from pymongo.errors import DuplicateKeyError, ServerSelectionTimeoutError
 from bson import ObjectId
 from redis import Redis
 
-from .db import client, campaigns, leads, users
+from .db import client, campaigns, leads, users, password_resets
 from .config import (
     CORS_ORIGINS,
     MAX_LEADS_PER_CAMPAIGN,
@@ -26,14 +26,19 @@ from .config import (
     LEAD_SUBMIT_TIMEOUT_SECONDS,
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
+    PASSWORD_RESET_OTP_MINUTES,
+    PASSWORD_RESET_MAX_ATTEMPTS,
+    PASSWORD_RESET_RESEND_SECONDS,
 )
+from .mailer import send_password_reset_otp
 from .categories import load_category_tree, find_subcategory, default_search_query
 from .default_ai_prompt import DEFAULT_AI_PROMPT
 from .tasks import run_campaign_task
 from .auth import (
-    RegisterIn, LoginIn, get_current_user, get_admin_user,
+    RegisterIn, LoginIn, ForgotPasswordIn, ResetPasswordIn, get_current_user, get_admin_user,
     hash_password, verify_password, create_access_token, serialize_user,
     verify_admin_credentials, admin_configured, admin_user_doc, ADMIN_USER_ID,
+    generate_otp, hash_otp, otp_matches,
 )
 
 # Leads for websites without a contact form are kept for de-duplication but not shown.
@@ -172,6 +177,77 @@ def login(payload: LoginIn):
 @app.get("/api/auth/me")
 def me(user=Depends(get_current_user)):
     return serialize_user(user)
+
+
+def _as_utc(value: datetime) -> datetime:
+    # PyMongo returns naive datetimes (in UTC) unless the client is tz_aware.
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+@app.post("/api/auth/forgot-password")
+def forgot_password(payload: ForgotPasswordIn):
+    email = payload.email.strip().lower()
+    generic = {"message": "If an account exists for this email, a 6-digit code has been sent."}
+    try:
+        user = users.find_one({"email": email})
+    except ServerSelectionTimeoutError as exc:
+        raise HTTPException(503, f"MongoDB unavailable: {exc}")
+    if not user:
+        return generic
+
+    now = datetime.now(timezone.utc)
+    existing = password_resets.find_one({"_id": email})
+    if existing and existing.get("created_at"):
+        wait = PASSWORD_RESET_RESEND_SECONDS - (now - _as_utc(existing["created_at"])).total_seconds()
+        if wait > 0:
+            raise HTTPException(429, f"Please wait {int(wait) + 1} seconds before requesting another code.")
+
+    otp = generate_otp()
+    password_resets.replace_one(
+        {"_id": email},
+        {
+            "_id": email,
+            "user_id": user["_id"],
+            "otp_hash": hash_otp(email, otp),
+            "attempts": 0,
+            "created_at": now,
+            "expires_at": now + timedelta(minutes=PASSWORD_RESET_OTP_MINUTES),
+        },
+        upsert=True,
+    )
+    try:
+        send_password_reset_otp(email, user.get("name", ""), otp, PASSWORD_RESET_OTP_MINUTES)
+    except Exception as exc:
+        password_resets.delete_one({"_id": email})
+        raise HTTPException(502, f"Could not send the reset email: {str(exc)[:160]}")
+    return generic
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(payload: ResetPasswordIn):
+    email = payload.email.strip().lower()
+    invalid = "Invalid or expired code. Please request a new one."
+    record = password_resets.find_one({"_id": email})
+    if not record or _as_utc(record["expires_at"]) <= datetime.now(timezone.utc):
+        raise HTTPException(400, invalid)
+    if record.get("attempts", 0) >= PASSWORD_RESET_MAX_ATTEMPTS:
+        password_resets.delete_one({"_id": email})
+        raise HTTPException(400, "Too many incorrect attempts. Please request a new code.")
+    if not otp_matches(email, payload.otp, record.get("otp_hash", "")):
+        password_resets.update_one({"_id": email}, {"$inc": {"attempts": 1}})
+        raise HTTPException(400, "Incorrect code. Please check your email and try again.")
+
+    result = users.update_one(
+        {"_id": record["user_id"], "email": email},
+        {"$set": {
+            "password_hash": hash_password(payload.new_password),
+            "password_changed_at": datetime.now(timezone.utc),
+        }},
+    )
+    password_resets.delete_one({"_id": email})
+    if result.matched_count == 0:
+        raise HTTPException(400, invalid)
+    return {"message": "Password updated. Please sign in with your new password."}
 
 
 @app.post("/api/campaigns")
