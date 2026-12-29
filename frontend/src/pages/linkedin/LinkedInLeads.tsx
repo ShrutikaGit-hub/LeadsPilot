@@ -1,6 +1,7 @@
 import { Download, Search } from 'lucide-react'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
-import type { LinkedInCampaign, LinkedInLead } from '../../services/linkedinService'
+import ProfileFilter from '../../components/linkedin/ProfileFilter'
+import type { LinkedInCampaign, LinkedInLead, LinkedInProfileOption } from '../../services/linkedinService'
 
 export default function LinkedInLeads({
   campaigns,
@@ -11,6 +12,9 @@ export default function LinkedInLeads({
   search,
   campaignId,
   enrichmentStatus,
+  profileOptions,
+  profiles,
+  onProfiles,
   fromDate,
   toDate,
   onSearch,
@@ -29,6 +33,9 @@ export default function LinkedInLeads({
   search: string
   campaignId: string
   enrichmentStatus: string
+  profileOptions: LinkedInProfileOption[]
+  profiles: string[]
+  onProfiles: (values: string[]) => void
   fromDate: string
   toDate: string
   onSearch: (value: string) => void
@@ -39,7 +46,7 @@ export default function LinkedInLeads({
   onPage: (value: number) => void
   onExport: () => void
 }) {
-  const filtersActive = Boolean(search || campaignId || enrichmentStatus || fromDate || toDate)
+  const filtersActive = Boolean(search || campaignId || profiles.length || enrichmentStatus || fromDate || toDate)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <section className="panel campaignLeadsPanel">
     <div className="panelHead">
@@ -53,6 +60,7 @@ export default function LinkedInLeads({
             {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
+        <ProfileFilter options={profileOptions} selected={profiles} onChange={onProfiles} />
         <label className="inlineField">Enrichment
           <select value={enrichmentStatus} onChange={e => onEnrichmentStatus(e.target.value)}>
             <option value="">All</option>
@@ -65,7 +73,7 @@ export default function LinkedInLeads({
         <label className="inlineField searchField">
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" />
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onEnrichmentStatus(''); onFromDate(''); onToDate('') }}>Clear</button>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onEnrichmentStatus(''); onFromDate(''); onToDate('') }}>Clear</button>
         <button type="button" className="secondary" onClick={onExport}><Download size={14} /> Export</button>
       </div>
     </div>

@@ -563,7 +563,8 @@ tbody tr:hover {
 }
 
 .campaignProfiles {
-    margin: 0 0 12px;
+    margin: 0;
+    padding: 4px 22px 14px;
     font-size: 12px;
     color: #59685f;
 }
@@ -586,6 +587,60 @@ tbody tr:hover {
     border-radius: 14px;
     background: #f0f5f2;
     font-size: 11px;
+}
+
+.multiBtn.profileFilterBtn:focus {
+    outline: none;
+    border-color: #48a982;
+    box-shadow: 0 0 0 3px #48a98221;
+}
+
+.multiMenu.profileMenu {
+    right: auto;
+    left: 0;
+    box-sizing: border-box;
+    width: 260px;
+    max-width: calc(100vw - 16px);
+    z-index: 40;
+}
+
+.profileMenuSearch {
+    box-sizing: border-box;
+    width: 100%;
+    margin-bottom: 6px;
+    padding: 7px 9px;
+    border: 1px solid #dfe8e2;
+    border-radius: 7px;
+    font: 500 12px 'DM Sans';
+    outline: none;
+}
+
+.profileMenuSearch:focus {
+    border-color: #48a982;
+}
+
+.profileMenu .multiOption small {
+    margin-left: auto;
+    padding-left: 6px;
+    color: #8b9991;
+    font-size: 11px;
+}
+
+.profileMenuEmpty {
+    display: block;
+    padding: 8px 9px;
+    color: #8b9991;
+}
+
+.campaignLeadsPanel .campaignActions.linkedinActions {
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.campaignActions.linkedinActions .secondary {
+    padding-left: 10px;
+    padding-right: 10px;
+    gap: 5px;
 }
 
 .campaignTable {

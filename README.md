@@ -44,7 +44,7 @@ LeadPilot discovers businesses through an Apify Actor, visits public business we
 
 ## LinkedIn Leads
 
-The sidebar has a separate **LinkedIn Leads** section. LinkedIn campaigns and leads are shared by every signed-in user, and any of them can manage a campaign. A LinkedIn campaign takes a name and up to 100 public profile URLs. Every day at 11:00 AM it collects the comments each profile wrote **on other people's posts in the last 24 hours**, stores the original post and author, and optionally enriches the original post author with publicly available business details. Each run skips comments already saved for that campaign. **Run now** collects the last 24 hours immediately, and **Pause** stops future daily runs.
+The sidebar has a separate **LinkedIn Leads** section. LinkedIn campaigns and leads are shared by every signed-in user, and any of them can manage a campaign. A LinkedIn campaign takes a name and up to 100 public profile URLs. Every day at 11:00 AM it collects the comments each profile wrote **on other people's posts in the last 24 hours**, stores the original post and author, and optionally enriches the original post author with publicly available business details. Each run skips comments already saved for that campaign. **Run now** collects the last 24 hours immediately, and **Pause** stops future daily runs. **Add profiles** extends a campaign for later runs, and the **All profiles** dropdown filters leads by the profiles that commented.
 
 Daily runs need the backend and the Celery worker to stay running; a run missed while they were off starts when they come back. Set `LINKEDIN_DAILY_RUN_HOUR` in `backend/.env` and restart the backend and worker to change the time for all campaigns. A campaign without a timezone uses `Asia/Kolkata`.
 

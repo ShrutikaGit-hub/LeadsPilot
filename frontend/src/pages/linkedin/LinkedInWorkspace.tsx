@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import AddProfilesForm from '../../components/linkedin/AddProfilesForm'
 import LinkedInCampaignForm from '../../components/linkedin/LinkedInCampaignForm'
-import { formatHour, isDaily, linkedinService, type LinkedInCampaign, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInStats } from '../../services/linkedinService'
+import { formatHour, isDaily, linkedinService, type LinkedInCampaign, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInProfileOption, type LinkedInStats } from '../../services/linkedinService'
 import LinkedInCampaigns from './LinkedInCampaigns'
 import LinkedInDashboard from './LinkedInDashboard'
 import LinkedInLeads from './LinkedInLeads'
@@ -33,6 +34,10 @@ export default function LinkedInWorkspace({
   const [campaignPage, setCampaignPage] = useState(1)
   const [campaignSearch, setCampaignSearch] = useState('')
   const [campaignEnrichment, setCampaignEnrichment] = useState('')
+  const [campaignProfiles, setCampaignProfiles] = useState<string[]>([])
+  const [allProfiles, setAllProfiles] = useState<string[]>([])
+  const [profileOptions, setProfileOptions] = useState<LinkedInProfileOption[]>([])
+  const [addingProfiles, setAddingProfiles] = useState(false)
   const [allLeads, setAllLeads] = useState<LinkedInLead[]>([])
   const [allTotal, setAllTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -78,6 +83,7 @@ export default function LinkedInWorkspace({
     })
     if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
     if (campaignEnrichment) params.set('enrichment_status', campaignEnrichment)
+    if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
     try {
       const data = await linkedinService.results(token, campaignId, params)
       setCampaignLeads(data.items)
@@ -96,6 +102,7 @@ export default function LinkedInWorkspace({
     })
     if (search.trim()) params.set('q', search.trim())
     if (campaignFilter) params.set('campaign_id', campaignFilter)
+    if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (enrichmentStatus) params.set('enrichment_status', enrichmentStatus)
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
@@ -117,11 +124,23 @@ export default function LinkedInWorkspace({
       return
     }
     if (selectedId) loadCampaignLeads(selectedId)
-  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignEnrichment])
+  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignEnrichment, campaignProfiles])
 
   useEffect(() => {
     if (tab === 'linkedin-leads') loadAllLeads(page)
-  }, [tab, page, search, campaignFilter, enrichmentStatus, fromDate, toDate])
+  }, [tab, page, search, campaignFilter, allProfiles, enrichmentStatus, fromDate, toDate])
+
+  useEffect(() => { setProfileOptions([]) }, [campaignsTab, tab, selectedId, campaignFilter])
+
+  useEffect(() => {
+    if (!campaignsTab && tab !== 'linkedin-leads') return
+    if (campaignsTab && !selectedId) return
+    let cancelled = false
+    linkedinService.profiles(token, campaignsTab ? selectedId : campaignFilter)
+      .then(items => { if (!cancelled) setProfileOptions(items) })
+      .catch((err: any) => { if (!cancelled) onError(err.message || 'Could not load LinkedIn profiles') })
+    return () => { cancelled = true }
+  }, [token, tab, campaignsTab, selectedId, campaignFilter, campaigns])
 
   useEffect(() => {
     const active = campaigns.some(c => ACTIVE.includes(c.status))
@@ -133,13 +152,14 @@ export default function LinkedInWorkspace({
       if (tab === 'linkedin-leads') loadAllLeads(page)
     }, active ? 8000 : 60000)
     return () => window.clearInterval(timer)
-  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignEnrichment, search, campaignFilter, enrichmentStatus, fromDate, toDate])
+  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignEnrichment, campaignProfiles, search, campaignFilter, allProfiles, enrichmentStatus, fromDate, toDate])
 
   function selectCampaign(id: string) {
     setSelectedId(id)
     setCampaignPage(1)
     setCampaignSearch('')
     setCampaignEnrichment('')
+    setCampaignProfiles([])
   }
 
   function viewCampaign(id: string) {
@@ -149,6 +169,7 @@ export default function LinkedInWorkspace({
 
   function viewLeads(id: string) {
     setCampaignFilter(id)
+    setAllProfiles([])
     setPage(1)
     onTab('linkedin-leads', id)
   }
@@ -201,6 +222,12 @@ export default function LinkedInWorkspace({
     }
   }
 
+  async function addProfiles(id: string, urls: string[]) {
+    const data = await linkedinService.addProfiles(token, id, urls)
+    setNotice(data.message)
+    await loadOverview()
+  }
+
   async function cancel(id: string) {
     try {
       await linkedinService.cancelCampaign(token, id)
@@ -224,6 +251,7 @@ export default function LinkedInWorkspace({
     const params = new URLSearchParams()
     if (search.trim()) params.set('q', search.trim())
     if (campaignFilter) params.set('campaign_id', campaignFilter)
+    if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (enrichmentStatus) params.set('enrichment_status', enrichmentStatus)
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
@@ -259,6 +287,10 @@ export default function LinkedInWorkspace({
       onPage={setCampaignPage}
       search={campaignSearch}
       enrichmentStatus={campaignEnrichment}
+      profileOptions={profileOptions}
+      profiles={campaignProfiles}
+      onProfiles={values => { setCampaignProfiles(values); setCampaignPage(1) }}
+      onAddProfiles={() => setAddingProfiles(true)}
       onRefresh={async () => {
         const list = await loadOverview()
         if (selectedId) await loadCampaignLeads(selectedId)
@@ -281,16 +313,25 @@ export default function LinkedInWorkspace({
       pageSize={pageSize}
       search={search}
       campaignId={campaignFilter}
+      profileOptions={profileOptions}
+      profiles={allProfiles}
+      onProfiles={values => { setAllProfiles(values); setPage(1) }}
       enrichmentStatus={enrichmentStatus}
       fromDate={fromDate}
       toDate={toDate}
       onSearch={value => { setSearch(value); setPage(1) }}
-      onCampaignId={value => { setCampaignFilter(value); setPage(1) }}
+      onCampaignId={value => { setCampaignFilter(value); setAllProfiles([]); setPage(1) }}
       onEnrichmentStatus={value => { setEnrichmentStatus(value); setPage(1) }}
       onFromDate={value => { setFromDate(value); setPage(1) }}
       onToDate={value => { setToDate(value); setPage(1) }}
       onPage={setPage}
       onExport={exportLeads}
+    />}
+    {addingProfiles && selectedCampaign && <AddProfilesForm
+      campaign={selectedCampaign}
+      maxProfiles={config?.max_profiles || 100}
+      onClose={() => setAddingProfiles(false)}
+      onSubmit={urls => addProfiles(selectedCampaign.id, urls)}
     />}
     {showForm && <LinkedInCampaignForm
       config={config}

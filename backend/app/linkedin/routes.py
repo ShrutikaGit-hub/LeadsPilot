@@ -32,6 +32,7 @@ from ..providers.linkedin_actors import (
     supports_date_range,
 )
 from ..providers.linkedin_apify import abort_run
+from .normalize import clean_phone
 from .scheduler import DAILY, IDLE_STATUSES, fresh_run_fields, next_daily_run, resolve_timezone
 from .urls import normalize_profile_url, profile_slug
 
@@ -56,6 +57,32 @@ class LinkedInCampaignIn(BaseModel):
 
 class LinkedInScheduleIn(BaseModel):
     enabled: bool
+
+
+class LinkedInProfilesIn(BaseModel):
+    target_profile_urls: list[str] = Field(min_length=1, max_length=1000)
+
+
+def _parse_profiles(raw_urls) -> dict:
+    profiles: dict = {}
+    for raw in raw_urls:
+        if not raw.strip():
+            continue
+        try:
+            url = normalize_profile_url(raw)
+        except ValueError:
+            raise HTTPException(400, f"Invalid LinkedIn profile URL: {raw.strip()[:120]}")
+        if len(url) > 300:
+            raise HTTPException(400, f"LinkedIn profile URL is too long: {url[:120]}")
+        profiles.setdefault(profile_slug(url), url)
+    if not profiles:
+        raise HTTPException(400, "Add at least one LinkedIn profile URL.")
+    return profiles
+
+
+def _campaign_profiles(campaign: dict) -> list[str]:
+    urls = campaign.get("target_profile_urls") or [campaign.get("target_profile_url")]
+    return [url for url in urls if url]
 
 
 def serialize(doc):
@@ -138,8 +165,13 @@ def _lead_query(
     enrichment_status: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    profiles: Optional[str] = None,
 ):
     query: dict = {}
+    slugs = list(dict.fromkeys(s.strip().lower() for s in (profiles or "").split(",") if s.strip()))[:1000]
+    if slugs:
+        pattern = "^https://www\\.linkedin\\.com/in/(" + "|".join(re.escape(s) for s in slugs) + ")/?$"
+        query["target_profile.url"] = {"$regex": pattern, "$options": "i"}
     if campaign_id:
         _require_campaign(campaign_id)
         query["campaign_id"] = {"$in": _id_candidates(campaign_id)}
@@ -181,6 +213,8 @@ def _flatten_lead(doc, campaign_map=None):
     comment = row.get("comment") or {}
     post = row.get("post") or {}
     enrichment = row.get("enrichment") or {}
+    if enrichment.get("business_phone"):
+        enrichment["business_phone"] = clean_phone(enrichment["business_phone"])
     row["campaign_name"] = campaign.get("name", "")
     row["daily_campaign"] = campaign.get("schedule") == DAILY
     row["name"] = lead.get("name") or post.get("author_name")
@@ -288,20 +322,7 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
     raw_urls = list(payload.target_profile_urls)
     if payload.target_profile_url:
         raw_urls.append(payload.target_profile_url)
-    profiles: dict = {}
-    for raw in raw_urls:
-        if not raw.strip():
-            continue
-        try:
-            url = normalize_profile_url(raw)
-        except ValueError:
-            raise HTTPException(400, f"Invalid LinkedIn profile URL: {raw.strip()[:120]}")
-        if len(url) > 300:
-            raise HTTPException(400, f"LinkedIn profile URL is too long: {url[:120]}")
-        profiles.setdefault(profile_slug(url), url)
-    profile_urls = list(profiles.values())
-    if not profile_urls:
-        raise HTTPException(400, "Add at least one LinkedIn profile URL.")
+    profile_urls = list(_parse_profiles(raw_urls).values())
     if len(profile_urls) > LINKEDIN_MAX_PROFILES:
         raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} LinkedIn profiles.")
     tz_name = resolve_timezone((payload.timezone or "").strip())
@@ -416,6 +437,74 @@ def update_schedule(campaign_id: str, payload: LinkedInScheduleIn, user=Depends(
     return {"id": str(campaign["_id"]), "message": "Daily schedule resumed" if payload.enabled else "Daily schedule paused"}
 
 
+@router.post("/campaigns/{campaign_id}/profiles")
+def add_profiles(campaign_id: str, payload: LinkedInProfilesIn, user=Depends(get_current_user)):
+    incoming = _parse_profiles(payload.target_profile_urls)
+    for _ in range(3):
+        campaign = _require_campaign(campaign_id)
+        if campaign.get("schedule") != DAILY:
+            raise HTTPException(400, "Profiles can only be added to daily LinkedIn campaigns.")
+        current = _campaign_profiles(campaign)
+        known = {profile_slug(url) for url in current}
+        added = [url for slug, url in incoming.items() if slug not in known]
+        if not added:
+            raise HTTPException(400, "These profiles are already in this campaign.")
+        updated = current + added
+        if len(updated) > LINKEDIN_MAX_PROFILES:
+            remaining = max(0, LINKEDIN_MAX_PROFILES - len(current))
+            raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} profiles. You can add {remaining} more.")
+        result = linkedin_campaigns.update_one(
+            {"_id": campaign["_id"], "target_profile_urls": campaign.get("target_profile_urls")},
+            {"$set": {"target_profile_urls": updated, "updated_at": datetime.now(timezone.utc)}},
+        )
+        if result.modified_count:
+            duplicates = len(incoming) - len(added)
+            message = f"Added {len(added)} profile{'s' if len(added) != 1 else ''}"
+            if duplicates:
+                message += f" ({duplicates} already in the campaign)"
+            included = "It" if len(added) == 1 else "They"
+            return {"id": str(campaign["_id"]), "added": len(added), "message": f"{message}. {included} will be included in the next run."}
+    raise HTTPException(409, "This campaign was just updated. Please try again.")
+
+
+@router.get("/profiles")
+def list_profiles(campaign_id: Optional[str] = None, user=Depends(get_current_user)):
+    """Profiles that can be used to filter leads, keyed by LinkedIn slug."""
+    if campaign_id:
+        campaign_docs = [_require_campaign(campaign_id)]
+        match = {"campaign_id": {"$in": _id_candidates(campaign_id)}}
+    else:
+        campaign_docs = list(linkedin_campaigns.find(
+            {}, {"target_profile_url": 1, "target_profile_urls": 1, "target_profile_name": 1}
+        ))
+        match = {}
+    profiles: dict = {}
+    for campaign in campaign_docs:
+        urls = _campaign_profiles(campaign)
+        for url in urls:
+            slug = profile_slug(url)
+            if not slug:
+                continue
+            entry = profiles.setdefault(slug, {"value": slug, "url": url, "name": "", "leads": 0})
+            if url == campaign.get("target_profile_url") and campaign.get("target_profile_name"):
+                entry["name"] = entry["name"] or campaign["target_profile_name"]
+    grouped = linkedin_leads.aggregate([
+        {"$match": match},
+        {"$group": {"_id": "$target_profile.url", "name": {"$max": "$target_profile.name"}, "count": {"$sum": 1}}},
+    ])
+    for row in grouped:
+        slug = profile_slug(row.get("_id") or "")
+        if not slug:
+            continue
+        entry = profiles.setdefault(slug, {"value": slug, "url": row["_id"], "name": "", "leads": 0})
+        entry["leads"] += row["count"]
+        if row.get("name"):
+            entry["name"] = row["name"]
+    items = [{**p, "label": p["name"] or p["value"]} for p in profiles.values()]
+    items.sort(key=lambda p: p["label"].lower())
+    return items
+
+
 @router.get("/campaigns/{campaign_id}/results")
 def campaign_results(
     campaign_id: str,
@@ -423,12 +512,13 @@ def campaign_results(
     page_size: int = Query(default=25, ge=1, le=200),
     q: Optional[str] = None,
     enrichment_status: Optional[str] = None,
+    profiles: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
     campaign = _require_campaign(campaign_id)
-    query = _lead_query(campaign_id, q, enrichment_status)
+    query = _lead_query(campaign_id, q, enrichment_status, profiles=profiles)
     total = linkedin_leads.count_documents(query)
     skip = (page - 1) * page_size
     rows = [
@@ -460,11 +550,12 @@ def list_leads(
     enrichment_status: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    profiles: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, from_date, to_date)
+    query = _lead_query(campaign_id, q, enrichment_status, from_date, to_date, profiles)
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     total = linkedin_leads.count_documents(query)
@@ -484,9 +575,10 @@ def export_leads(
     enrichment_status: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    profiles: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, from_date, to_date)
+    query = _lead_query(campaign_id, q, enrichment_status, from_date, to_date, profiles)
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     rows = [_flatten_lead(x, campaign_map) for x in linkedin_leads.find(query).sort("created_at", -1)]

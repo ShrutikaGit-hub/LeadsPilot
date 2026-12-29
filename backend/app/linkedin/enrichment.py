@@ -11,6 +11,7 @@ from ..config import LINKEDIN_COMPANY_ACTOR_ID, LINKEDIN_ENRICHMENT_ACTOR_ID
 from ..providers.linkedin_actors import build_company_enrichment_input, build_profile_enrichment_input
 from ..providers.linkedin_apify import actor_configured, run_actor
 from ..services import crawl_website
+from .normalize import clean_phone as _public_phone
 from .urls import clean_linkedin_url, is_linkedin_url, profile_slug
 
 logger = logging.getLogger("leadpilot.linkedin.enrichment")
@@ -50,16 +51,6 @@ def _public_email(values) -> Optional[str]:
         if any(marker in lowered for marker in SKIP_EMAIL_MARKERS):
             continue
         return email
-    return None
-
-
-def _public_phone(values) -> Optional[str]:
-    phones = values if isinstance(values, list) else [values]
-    for item in phones:
-        text = str(item or "").strip()
-        digits = "".join(ch for ch in text if ch.isdigit())
-        if len(digits) >= 8:
-            return text
     return None
 
 
@@ -180,7 +171,7 @@ def enrich_authors(leads: list[dict], should_cancel=None) -> dict:
             or ""
         )
         email = None
-        phone = _null_if_blank(company.get("phone"))
+        phone = _public_phone(company.get("phone"))
         crawl_source = None
         if website:
             if website not in website_cache:

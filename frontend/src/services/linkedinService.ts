@@ -90,6 +90,14 @@ export type LinkedInLeadPage = {
   page_size: number
 }
 
+export type LinkedInProfileOption = {
+  value: string
+  url: string
+  name?: string
+  label: string
+  leads: number
+}
+
 export type LinkedInCampaignPayload = {
   name: string
   target_profile_urls: string[]
@@ -195,6 +203,13 @@ export const linkedinService = {
     request<{ id: string; message: string }>(token, '/linkedin/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
   startCampaign: (token: string, id: string) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/start`, { method: 'POST' }),
+  profiles: (token: string, campaignId = '') =>
+    request<LinkedInProfileOption[]>(token, `/linkedin/profiles${campaignId ? `?campaign_id=${encodeURIComponent(campaignId)}` : ''}`),
+  addProfiles: (token: string, id: string, urls: string[]) =>
+    request<{ id: string; added: number; message: string }>(token, `/linkedin/campaigns/${id}/profiles`, {
+      method: 'POST',
+      body: JSON.stringify({ target_profile_urls: urls }),
+    }),
   setSchedule: (token: string, id: string, enabled: boolean) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/schedule`, { method: 'POST', body: JSON.stringify({ enabled }) }),
   cancelCampaign: (token: string, id: string) =>

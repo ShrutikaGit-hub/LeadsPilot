@@ -1,4 +1,5 @@
 import hashlib
+import ast
 import json
 import re
 from datetime import datetime, timezone
@@ -269,6 +270,23 @@ def normalize_batch_record(item: dict, targets: dict) -> Optional[dict]:
     elif commenter_url and not same_profile(commenter_url, target):
         item = {**item, "profileUrl": target}
     return normalize_comment_record(item, target)
+
+
+def clean_phone(values) -> Optional[str]:
+    """Return the first usable phone number from strings or {'number': ...} records."""
+    phones = values if isinstance(values, list) else [values]
+    for item in phones:
+        if isinstance(item, str) and item.strip().startswith("{"):
+            try:
+                item = ast.literal_eval(item.strip())
+            except (ValueError, SyntaxError):
+                continue
+        if isinstance(item, dict):
+            item = item.get("number") or item.get("phone") or item.get("phoneNumber")
+        text = str(item or "").strip()
+        if sum(ch.isdigit() for ch in text) >= 8:
+            return text
+    return None
 
 
 def empty_enrichment() -> dict:
