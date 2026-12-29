@@ -18,7 +18,7 @@ def _env_str(key: str, default: str = "") -> str:
 MONGODB_URL = os.getenv("MONGODB_URL", "mongodb://127.0.0.1:27017")
 MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "leadpilot")
 DEFAULT_PROVIDER = os.getenv("DEFAULT_PROVIDER", "apify").lower()
-APIFY_API_TOKEN = os.getenv("APIFY_API_TOKEN", "")
+APIFY_API_TOKEN = os.getenv("APIFY_API_TOKEN", "") or os.getenv("APIFY_TOKEN", "")
 APIFY_ACTOR_ID = os.getenv("APIFY_ACTOR_ID", "")
 
 try:
@@ -106,3 +106,17 @@ SMTP_FROM = os.getenv("SMTP_FROM", "") or SMTP_USERNAME
 SMTP_SECURITY = os.getenv("SMTP_SECURITY", "starttls").lower()
 
 LEAD_SUBMIT_TIMEOUT_SECONDS = int(os.getenv("LEAD_SUBMIT_TIMEOUT_SECONDS", "300"))
+
+# LinkedIn Leads module. Actor IDs stay in environment config so providers can be switched
+# without changing frontend or database structure. Tokens stay on the backend.
+LINKEDIN_APIFY_ACTOR_ID = _env_str("LINKEDIN_APIFY_ACTOR_ID", "khadinakbar/linkedin-user-comments-reactions-scraper")
+LINKEDIN_ENRICHMENT_ACTOR_ID = _env_str(
+    "LINKEDIN_ENRICHMENT_ACTOR_ID", "harvestapi~linkedin-profile-scraper"
+)
+LINKEDIN_COMPANY_ACTOR_ID = _env_str("LINKEDIN_COMPANY_ACTOR_ID", "harvestapi~linkedin-company")
+LINKEDIN_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_MAX_COMMENTS", "1000")))
+LINKEDIN_DEFAULT_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_DEFAULT_MAX_COMMENTS", "20")))
+LINKEDIN_TASK_TIME_LIMIT_SECONDS = int(os.getenv("LINKEDIN_TASK_TIME_LIMIT_SECONDS", "3600"))
+LINKEDIN_MAX_PROFILES = min(500, max(1, int(os.getenv("LINKEDIN_MAX_PROFILES", "100"))))
+LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR", "11"))))
+LINKEDIN_SCHEDULE_TIMEZONE = _env_str("LINKEDIN_SCHEDULE_TIMEZONE", "Asia/Kolkata")

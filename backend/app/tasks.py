@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from celery.exceptions import SoftTimeLimitExceeded
+from celery.signals import worker_ready, worker_shutdown
 from pymongo import ReturnDocument
 from redis import Redis
 
@@ -15,7 +16,10 @@ from .config import (
     FORM_DOMAIN_COOLDOWN_SECONDS,
     LEAD_SUBMIT_TIMEOUT_SECONDS,
     DISCOVERY_TASK_TIME_LIMIT_SECONDS,
+    LINKEDIN_TASK_TIME_LIMIT_SECONDS,
 )
+from .linkedin.scheduler import start_scheduler, stop_scheduler
+from .linkedin.service import process_linkedin_campaign
 from .db import campaigns, leads
 from .services import (
     process_campaign,
@@ -79,6 +83,25 @@ def run_campaign_task(campaign_id, query, city, provider, limit, auto_submit,
         ai_prompt=ai_prompt,
     )
     _finalize_if_ready(campaign_id)
+
+
+@celery_app.task(
+    name="app.tasks.run_linkedin_campaign_task",
+    soft_time_limit=LINKEDIN_TASK_TIME_LIMIT_SECONDS,
+    time_limit=LINKEDIN_TASK_TIME_LIMIT_SECONDS + 300,
+)
+def run_linkedin_campaign_task(campaign_id):
+    process_linkedin_campaign(campaign_id)
+
+
+@worker_ready.connect
+def _start_linkedin_scheduler(**_kwargs):
+    start_scheduler()
+
+
+@worker_shutdown.connect
+def _stop_linkedin_scheduler(**_kwargs):
+    stop_scheduler()
 
 
 @celery_app.task(name="app.tasks.run_direct_campaign_task")

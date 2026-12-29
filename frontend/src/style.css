@@ -71,6 +71,10 @@ body {
     padding: 0 10px 12px
 }
 
+.navLabelSpaced {
+    margin-top: 18px
+}
+
 .nav {
     border: 0;
     background: transparent;
@@ -218,6 +222,10 @@ body {
     grid-template-columns: repeat(4, 1fr);
     gap: 14px;
     margin-bottom: 20px
+}
+
+.stats.five {
+    grid-template-columns: repeat(5, 1fr)
 }
 
 .stat {
@@ -368,6 +376,267 @@ tbody tr:hover {
 .pill.failed {
     background: #fff0ec;
     color: #c15f47
+}
+
+.pill.enriching,
+.pill.pending {
+    background: #fff4df;
+    color: #aa7417
+}
+
+.pill.cancelled {
+    background: #f0f2f1;
+    color: #78847d
+}
+
+.campaignLeadsPanel table.leadsTable {
+    min-width: 900px;
+}
+
+.campaignLeadsPanel table.leadsTable.withMeta {
+    min-width: 1100px;
+}
+
+.campaignLeadsPanel table.websiteLeadsTable {
+    min-width: 1150px;
+}
+
+.campaignLeadsPanel table.websiteLeadsTable.withMeta {
+    min-width: 1400px;
+}
+
+.leadsTable td {
+    vertical-align: top;
+}
+
+.expandableCell {
+    min-width: 240px;
+    max-width: 420px;
+}
+
+.expandableCell.compactCell {
+    min-width: 180px;
+    max-width: 300px;
+}
+
+.leadsTable td.nameCell {
+    min-width: 170px;
+    max-width: 220px;
+}
+
+.expandableCell.metaCell {
+    min-width: 0;
+    max-width: 200px;
+    margin-top: 4px;
+}
+
+.expandableText {
+    color: #59685f;
+    font-size: 11px;
+    line-height: 1.55;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.expandableText.faint,
+.expandableCell.metaCell .expandableText {
+    color: #8b9991;
+}
+
+.expandableText.clamped {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.statusCell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.statusCell small {
+    color: #8b9991;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.statusCell small.failed {
+    color: #c15f47;
+}
+
+.readMoreBtn {
+    border: 0;
+    background: transparent;
+    color: #147a54;
+    font: inherit;
+    font-weight: 700;
+    padding: 4px 0 0;
+    cursor: pointer;
+}
+
+.readMoreBtn:hover {
+    text-decoration: underline;
+}
+
+.otherInfo {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 140px;
+    max-width: 220px;
+}
+
+.otherInfo a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+}
+
+.otherInfo svg {
+    flex: none;
+}
+
+.otherInfo span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.otherInfo.expanded span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.sub.formHint {
+    max-width: none;
+    font-weight: 400;
+}
+
+.modal textarea.profileListField {
+    min-height: 150px;
+    max-height: 280px;
+    line-height: 1.5;
+    margin-bottom: 6px;
+}
+
+.modal textarea.profileListField:focus {
+    border-color: #48a982;
+    box-shadow: 0 0 0 3px #48a98218;
+}
+
+.scheduleNote {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 14px;
+    padding: 11px 12px;
+    border-radius: 10px;
+    background: #eef7f2;
+    color: #2f5a46;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.scheduleNote svg {
+    flex: none;
+}
+
+.scheduleMeta {
+    display: block;
+    margin-top: 3px;
+    color: #8b9991;
+    font-size: 10px;
+}
+
+.pill.scheduled {
+    background: #eaf3ff;
+    color: #3269a8;
+}
+
+.pill.paused {
+    background: #f0f2f1;
+    color: #78847d;
+}
+
+.campaignProfiles {
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: #59685f;
+}
+
+.campaignProfiles summary {
+    cursor: pointer;
+}
+
+.campaignProfileList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+    margin-top: 8px;
+}
+
+.campaignProfileList a {
+    padding: 4px 9px;
+    border-radius: 14px;
+    background: #f0f5f2;
+    font-size: 11px;
+}
+
+.campaignTable {
+    min-width: 860px;
+}
+
+.campaignTable th,
+.campaignTable td {
+    padding-left: 12px;
+    padding-right: 12px;
+    white-space: nowrap;
+}
+
+.campaignTable th:first-child,
+.campaignTable td:first-child {
+    padding-left: 18px;
+}
+
+.campaignTable .numCell {
+    text-align: center;
+}
+
+.campaignTable .truncate {
+    display: block;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rowActions {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.rowActions .secondary {
+    padding: 6px 10px;
+    gap: 5px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.paginationBar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    padding: 14px 18px;
+    border-top: 1px solid #edf1ee
 }
 
 .textBtn {
@@ -577,7 +846,8 @@ a:hover {
         padding: 24px 20px
     }
 
-    .stats {
+    .stats,
+    .stats.five {
         grid-template-columns: repeat(2, 1fr)
     }
 }
@@ -994,56 +1264,13 @@ a:hover {
     align-items: center;
 }
 
-.campaignItem>.campaignActions {
-    margin-top: 10px;
+.campaignItemBottom.dashboardActions {
+    flex-wrap: wrap;
 }
 
-.leadRow.hovered td {
-    background: #f4faf6;
-}
-
-.leadPopover {
-    position: fixed;
-    z-index: 20;
-    overflow-y: auto;
-    background: #fff;
-    border: 1px solid #dfe8e2;
-    border-radius: 12px;
-    padding: 14px 16px;
-    box-shadow: 0 16px 40px #17251f2b;
-    font-size: 12px;
-    color: #26362d;
-}
-
-.leadPopover>b {
-    display: block;
-    font: 700 13px Manrope;
-    margin-bottom: 4px;
-}
-
-.popSection {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    margin-top: 10px;
-}
-
-.popSection a {
-    color: #147a54;
-    word-break: break-all;
-}
-
-.popLabel {
-    font-size: 9px;
-    letter-spacing: 1px;
-    font-weight: 700;
-    color: #9aa69f;
-}
-
-.popMessage {
-    margin: 0;
-    white-space: pre-wrap;
-    line-height: 1.5;
+.dashboardActions .campaignActions {
+    margin-left: auto;
+    justify-content: flex-end;
 }
 
 .promptModal {

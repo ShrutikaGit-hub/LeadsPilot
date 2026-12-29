@@ -15,6 +15,8 @@ leads = db["leads"]
 # Websites (by normalized domain) where no contact form exists; never searched again.
 excluded_sites = db["excluded_sites"]
 password_resets = db["password_resets"]
+linkedin_campaigns = db["linkedin_campaigns"]
+linkedin_leads = db["linkedin_leads"]
 
 try:
     users.create_index("email", unique=True, background=True)
@@ -22,5 +24,12 @@ try:
     campaigns.create_index([("user_id", 1), ("created_at", -1)], background=True)
     leads.create_index([("site_key", 1), ("form_submit_status", 1)], background=True)
     leads.create_index([("campaign_id", 1), ("hidden", 1)], background=True)
+    linkedin_campaigns.create_index([("user_id", 1), ("created_at", -1)], background=True)
+    linkedin_campaigns.create_index([("schedule", 1), ("schedule_enabled", 1), ("next_run_at", 1)], background=True)
+    linkedin_leads.create_index([("campaign_id", 1), ("dedupe_key", 1)], unique=True, background=True)
+    linkedin_leads.create_index([("campaign_id", 1), ("created_at", -1)], background=True)
+    linkedin_leads.create_index([("user_id", 1), ("created_at", -1)], background=True)
+    linkedin_campaigns.create_index([("created_at", -1)], background=True)
+    linkedin_leads.create_index([("created_at", -1)], background=True)
 except Exception:
     pass

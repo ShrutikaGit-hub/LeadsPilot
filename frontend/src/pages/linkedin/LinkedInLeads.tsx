@@ -1,0 +1,81 @@
+import { Download, Search } from 'lucide-react'
+import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
+import type { LinkedInCampaign, LinkedInLead } from '../../services/linkedinService'
+
+export default function LinkedInLeads({
+  campaigns,
+  leads,
+  total,
+  page,
+  pageSize,
+  search,
+  campaignId,
+  enrichmentStatus,
+  fromDate,
+  toDate,
+  onSearch,
+  onCampaignId,
+  onEnrichmentStatus,
+  onFromDate,
+  onToDate,
+  onPage,
+  onExport,
+}: {
+  campaigns: LinkedInCampaign[]
+  leads: LinkedInLead[]
+  total: number
+  page: number
+  pageSize: number
+  search: string
+  campaignId: string
+  enrichmentStatus: string
+  fromDate: string
+  toDate: string
+  onSearch: (value: string) => void
+  onCampaignId: (value: string) => void
+  onEnrichmentStatus: (value: string) => void
+  onFromDate: (value: string) => void
+  onToDate: (value: string) => void
+  onPage: (value: number) => void
+  onExport: () => void
+}) {
+  const filtersActive = Boolean(search || campaignId || enrichmentStatus || fromDate || toDate)
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  return <section className="panel campaignLeadsPanel">
+    <div className="panelHead">
+      <div><h2>All leads</h2><p>{total} lead{total === 1 ? '' : 's'} across all campaigns</p></div>
+      <div className="filterBar">
+        <label className="inlineField">From<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
+        <label className="inlineField">To<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
+        <label className="inlineField">Campaign
+          <select value={campaignId} onChange={e => onCampaignId(e.target.value)}>
+            <option value="">All campaigns</option>
+            {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+        <label className="inlineField">Enrichment
+          <select value={enrichmentStatus} onChange={e => onEnrichmentStatus(e.target.value)}>
+            <option value="">All</option>
+            <option value="enriched">Enriched</option>
+            <option value="not_found">Not found</option>
+            <option value="pending">Pending</option>
+            <option value="skipped">Skipped</option>
+          </select>
+        </label>
+        <label className="inlineField searchField">
+          <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" />
+        </label>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onEnrichmentStatus(''); onFromDate(''); onToDate('') }}>Clear</button>
+        <button type="button" className="secondary" onClick={onExport}><Download size={14} /> Export</button>
+      </div>
+    </div>
+    {leads.length === 0 && filtersActive
+      ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>No leads match the selected filters.</p></div>
+      : <LinkedInLeadsTable leads={leads} showCampaignMeta />}
+    {pages > 1 && <div className="paginationBar">
+      <button type="button" className="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+      <small>Page {page} of {pages}</small>
+      <button type="button" className="secondary" disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+    </div>}
+  </section>
+}

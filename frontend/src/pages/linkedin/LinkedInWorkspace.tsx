@@ -1,0 +1,303 @@
+import { useEffect, useState } from 'react'
+import LinkedInCampaignForm from '../../components/linkedin/LinkedInCampaignForm'
+import { formatHour, isDaily, linkedinService, type LinkedInCampaign, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInStats } from '../../services/linkedinService'
+import LinkedInCampaigns from './LinkedInCampaigns'
+import LinkedInDashboard from './LinkedInDashboard'
+import LinkedInLeads from './LinkedInLeads'
+
+export type LinkedInTab = 'linkedin-dashboard' | 'linkedin-campaigns' | 'linkedin-leads' | 'linkedin-campaign'
+
+const ACTIVE = ['pending', 'queued', 'running', 'enriching']
+
+export default function LinkedInWorkspace({
+  token,
+  tab,
+  showForm,
+  onShowForm,
+  onTab,
+  onError,
+}: {
+  token: string
+  tab: LinkedInTab
+  showForm: boolean
+  onShowForm: (value: boolean) => void
+  onTab: (tab: LinkedInTab, campaignId?: string) => void
+  onError: (message: string) => void
+}) {
+  const [config, setConfig] = useState<LinkedInConfig | null>(null)
+  const [stats, setStats] = useState<LinkedInStats | null>(null)
+  const [campaigns, setCampaigns] = useState<LinkedInCampaign[]>([])
+  const [selectedId, setSelectedId] = useState('')
+  const [campaignLeads, setCampaignLeads] = useState<LinkedInLead[]>([])
+  const [campaignTotal, setCampaignTotal] = useState(0)
+  const [campaignPage, setCampaignPage] = useState(1)
+  const [campaignSearch, setCampaignSearch] = useState('')
+  const [campaignEnrichment, setCampaignEnrichment] = useState('')
+  const [allLeads, setAllLeads] = useState<LinkedInLead[]>([])
+  const [allTotal, setAllTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [search, setSearch] = useState('')
+  const [campaignFilter, setCampaignFilter] = useState('')
+  const [enrichmentStatus, setEnrichmentStatus] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [notice, setNotice] = useState('')
+  const pageSize = 200
+  const campaignsTab = tab === 'linkedin-campaigns' || tab === 'linkedin-campaign'
+
+  async function loadOverview() {
+    try {
+      const [cfg, st, list] = await Promise.all([
+        linkedinService.config(token),
+        linkedinService.stats(token),
+        linkedinService.campaigns(token),
+      ])
+      setConfig(cfg)
+      setStats(st)
+      setCampaigns(list)
+      return list
+    } catch (err: any) {
+      onError(err.message || 'Could not load LinkedIn campaigns')
+      return [] as LinkedInCampaign[]
+    }
+  }
+
+  async function loadCampaignLeads(campaignId = selectedId) {
+    if (!campaignId) {
+      setCampaignLeads([])
+      setCampaignTotal(0)
+      return
+    }
+    const params = new URLSearchParams({
+      page: String(campaignPage),
+      page_size: String(pageSize),
+      sort: 'created_at',
+      order: 'desc',
+    })
+    if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
+    if (campaignEnrichment) params.set('enrichment_status', campaignEnrichment)
+    try {
+      const data = await linkedinService.results(token, campaignId, params)
+      setCampaignLeads(data.items)
+      setCampaignTotal(data.total)
+    } catch (err: any) {
+      onError(err.message || 'Could not load LinkedIn campaign leads')
+    }
+  }
+
+  async function loadAllLeads(nextPage = page) {
+    const params = new URLSearchParams({
+      page: String(nextPage),
+      page_size: String(pageSize),
+      sort: 'created_at',
+      order: 'desc',
+    })
+    if (search.trim()) params.set('q', search.trim())
+    if (campaignFilter) params.set('campaign_id', campaignFilter)
+    if (enrichmentStatus) params.set('enrichment_status', enrichmentStatus)
+    if (fromDate) params.set('from_date', fromDate)
+    if (toDate) params.set('to_date', toDate)
+    try {
+      const data = await linkedinService.leads(token, params)
+      setAllLeads(data.items)
+      setAllTotal(data.total)
+    } catch (err: any) {
+      onError(err.message || 'Could not load LinkedIn leads')
+    }
+  }
+
+  useEffect(() => { loadOverview() }, [token])
+
+  useEffect(() => {
+    if (!campaignsTab) return
+    if (!selectedId && campaigns.length) {
+      setSelectedId(campaigns[0].id)
+      return
+    }
+    if (selectedId) loadCampaignLeads(selectedId)
+  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignEnrichment])
+
+  useEffect(() => {
+    if (tab === 'linkedin-leads') loadAllLeads(page)
+  }, [tab, page, search, campaignFilter, enrichmentStatus, fromDate, toDate])
+
+  useEffect(() => {
+    const active = campaigns.some(c => ACTIVE.includes(c.status))
+    const scheduled = campaigns.some(c => isDaily(c) && c.schedule_enabled)
+    if (!active && !scheduled) return
+    const timer = window.setInterval(() => {
+      loadOverview()
+      if (campaignsTab && selectedId) loadCampaignLeads(selectedId)
+      if (tab === 'linkedin-leads') loadAllLeads(page)
+    }, active ? 8000 : 60000)
+    return () => window.clearInterval(timer)
+  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignEnrichment, search, campaignFilter, enrichmentStatus, fromDate, toDate])
+
+  function selectCampaign(id: string) {
+    setSelectedId(id)
+    setCampaignPage(1)
+    setCampaignSearch('')
+    setCampaignEnrichment('')
+  }
+
+  function viewCampaign(id: string) {
+    selectCampaign(id)
+    onTab('linkedin-campaigns', id)
+  }
+
+  function viewLeads(id: string) {
+    setCampaignFilter(id)
+    setPage(1)
+    onTab('linkedin-leads', id)
+  }
+
+  async function createCampaign(payload: LinkedInCampaignPayload) {
+    setCreating(true)
+    setFormError('')
+    try {
+      const data = await linkedinService.createCampaign(token, payload)
+      onShowForm(false)
+      setNotice(`LinkedIn campaign created. It will run daily at ${formatHour(config?.daily_run_hour)}.`)
+      await loadOverview()
+      viewCampaign(data.id)
+    } catch (err: any) {
+      setFormError(err.message || 'Could not create LinkedIn campaign')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function retry(id: string) {
+    try {
+      await linkedinService.startCampaign(token, id)
+      setNotice('LinkedIn campaign queued again.')
+      await loadOverview()
+    } catch (err: any) {
+      onError(err.message || 'Could not retry campaign')
+    }
+  }
+
+  async function runNow(campaign: LinkedInCampaign) {
+    const count = campaign.target_profile_urls?.length || 1
+    if (!window.confirm(`Collect the last 24 hours of comments from ${count} profile${count === 1 ? '' : 's'} now? This uses Apify credits.`)) return
+    try {
+      await linkedinService.startCampaign(token, campaign.id)
+      setNotice('LinkedIn campaign run queued.')
+      await loadOverview()
+    } catch (err: any) {
+      onError(err.message || 'Could not start campaign')
+    }
+  }
+
+  async function toggleSchedule(campaign: LinkedInCampaign) {
+    try {
+      const data = await linkedinService.setSchedule(token, campaign.id, !campaign.schedule_enabled)
+      setNotice(data.message)
+      await loadOverview()
+    } catch (err: any) {
+      onError(err.message || 'Could not update the schedule')
+    }
+  }
+
+  async function cancel(id: string) {
+    try {
+      await linkedinService.cancelCampaign(token, id)
+      setNotice('LinkedIn campaign cancelled.')
+      await loadOverview()
+      if (campaignsTab && selectedId) loadCampaignLeads(selectedId)
+    } catch (err: any) {
+      onError(err.message || 'Could not cancel campaign')
+    }
+  }
+
+  async function exportCampaign(id: string) {
+    try {
+      await linkedinService.exportCampaign(token, id, 'linkedin-campaign-leads.xlsx')
+    } catch (err: any) {
+      onError(err.message || 'Excel export failed')
+    }
+  }
+
+  async function exportLeads() {
+    const params = new URLSearchParams()
+    if (search.trim()) params.set('q', search.trim())
+    if (campaignFilter) params.set('campaign_id', campaignFilter)
+    if (enrichmentStatus) params.set('enrichment_status', enrichmentStatus)
+    if (fromDate) params.set('from_date', fromDate)
+    if (toDate) params.set('to_date', toDate)
+    try {
+      await linkedinService.exportLeads(token, params, 'leadpilot-linkedin-leads.xlsx')
+    } catch (err: any) {
+      onError(err.message || 'Excel export failed')
+    }
+  }
+
+  const selectedCampaign = campaigns.find(c => c.id === selectedId) || null
+
+  return <>
+    {notice && <div className="success">{notice}</div>}
+    {tab === 'linkedin-dashboard' && <LinkedInDashboard
+      stats={stats}
+      campaigns={campaigns}
+      onRefresh={loadOverview}
+      onViewLeads={viewLeads}
+      onRetry={retry}
+      onCancel={cancel}
+      onSchedule={toggleSchedule}
+      onExport={exportCampaign}
+    />}
+    {campaignsTab && <LinkedInCampaigns
+      campaigns={campaigns}
+      selectedId={selectedId}
+      selectedCampaign={selectedCampaign}
+      leads={campaignLeads}
+      total={campaignTotal}
+      page={campaignPage}
+      pageSize={pageSize}
+      onPage={setCampaignPage}
+      search={campaignSearch}
+      enrichmentStatus={campaignEnrichment}
+      onRefresh={async () => {
+        const list = await loadOverview()
+        if (selectedId) await loadCampaignLeads(selectedId)
+        else if (list[0]) setSelectedId(list[0].id)
+      }}
+      onSelect={selectCampaign}
+      onSearch={value => { setCampaignSearch(value); setCampaignPage(1) }}
+      onEnrichmentStatus={value => { setCampaignEnrichment(value); setCampaignPage(1) }}
+      onRetry={retry}
+      onCancel={cancel}
+      onSchedule={toggleSchedule}
+      onRunNow={runNow}
+      onExport={exportCampaign}
+    />}
+    {tab === 'linkedin-leads' && <LinkedInLeads
+      campaigns={campaigns}
+      leads={allLeads}
+      total={allTotal}
+      page={page}
+      pageSize={pageSize}
+      search={search}
+      campaignId={campaignFilter}
+      enrichmentStatus={enrichmentStatus}
+      fromDate={fromDate}
+      toDate={toDate}
+      onSearch={value => { setSearch(value); setPage(1) }}
+      onCampaignId={value => { setCampaignFilter(value); setPage(1) }}
+      onEnrichmentStatus={value => { setEnrichmentStatus(value); setPage(1) }}
+      onFromDate={value => { setFromDate(value); setPage(1) }}
+      onToDate={value => { setToDate(value); setPage(1) }}
+      onPage={setPage}
+      onExport={exportLeads}
+    />}
+    {showForm && <LinkedInCampaignForm
+      config={config}
+      loading={creating}
+      error={formError}
+      onClose={() => onShowForm(false)}
+      onSubmit={createCampaign}
+    />}
+  </>
+}

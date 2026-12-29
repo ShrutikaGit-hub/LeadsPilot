@@ -1,6 +1,8 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
-import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users, ChevronDown } from 'lucide-react'
+import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, MessageSquare, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users, ChevronDown, Mail, Phone, ExternalLink } from 'lucide-react'
+import LinkedInWorkspace, { type LinkedInTab } from './pages/linkedin/LinkedInWorkspace'
+import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from './components/LeadCells'
 
 const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
@@ -86,7 +88,23 @@ type Lead = {
 
 type ReportStatus = { status: string; label: string; count: number }
 type LeadReport = { total: number; statuses: ReportStatus[] }
-type UserTab = 'dashboard' | 'campaigns' | 'leads' | 'report' | 'admin'
+type UserTab = 'dashboard' | 'campaigns' | 'leads' | 'report' | 'admin' | LinkedInTab
+
+function isLinkedInTab(tab: UserTab) {
+  return tab === 'linkedin-dashboard' || tab === 'linkedin-campaigns' || tab === 'linkedin-leads' || tab === 'linkedin-campaign'
+}
+
+function pageTitle(tab: UserTab, isAdmin: boolean) {
+  if (isAdmin) return 'Admin dashboard'
+  if (tab === 'dashboard') return 'Website Dashboard'
+  if (tab === 'campaigns') return 'All campaigns'
+  if (tab === 'leads') return 'All leads'
+  if (tab === 'report') return 'Report'
+  if (tab === 'linkedin-dashboard') return 'LinkedIn Dashboard'
+  if (tab === 'linkedin-campaigns' || tab === 'linkedin-campaign') return 'All campaigns'
+  if (tab === 'linkedin-leads') return 'All leads'
+  return 'Dashboard'
+}
 
 type SubcategoryOption = { id: string; label: string; gcid?: string }
 type CategoryOption = { id: string; label: string; subcategories: SubcategoryOption[] }
@@ -178,6 +196,7 @@ export default function App() {
   }
   const [form, setForm] = useState(initialForm)
   const [tab, setTab] = useState<UserTab>('dashboard')
+  const [showLinkedInForm, setShowLinkedInForm] = useState(false)
   const [allUserLeads, setAllUserLeads] = useState<Lead[]>([])
   const [leadReport, setLeadReport] = useState<LeadReport>({ total: 0, statuses: [] })
   const [filterFromDate, setFilterFromDate] = useState('')
@@ -209,6 +228,7 @@ export default function App() {
     setCampLeadSearch('')
     setCampLeadStatus('')
     setError('')
+    setShowLinkedInForm(false)
     setTab('dashboard')
   }
 
@@ -358,6 +378,11 @@ export default function App() {
           subcategory: current.subcategory || sub?.id || '',
           ai_prompt: current.ai_prompt || conf.default_ai_prompt || '',
         }))
+      }
+
+      if (isLinkedInTab(tab)) {
+        setLeads([])
+        return
       }
 
       if (tab === 'campaigns') {
@@ -708,11 +733,15 @@ export default function App() {
         <div className="navLabel">ADMINISTRATION</div>
         <button className={`nav ${tab === 'admin' ? 'active' : ''}`} onClick={() => setTab('admin')}><ShieldCheck size={17} /> Admin dashboard</button>
       </> : <>
-        <div className="navLabel">WORKSPACE</div>
-        <button className={`nav ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}><LayoutDashboard size={17} /> Dashboard</button>
-        <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={showAllCampaigns}><Building2 size={17} /> All Campaigns</button>
-        <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={() => setTab('leads')}><Users size={17} /> All Leads</button>
-        <button className={`nav ${tab === 'report' ? 'active' : ''}`} onClick={() => setTab('report')}><PieChartIcon size={17} /> Report</button>
+        <div className="navLabel">WEBSITE LEADS</div>
+        <button className={`nav ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}><LayoutDashboard size={17} /> Website Dashboard</button>
+        <button className={`nav ${tab === 'campaigns' ? 'active' : ''}`} onClick={showAllCampaigns}><Building2 size={17} /> Website Campaigns</button>
+        <button className={`nav ${tab === 'leads' ? 'active' : ''}`} onClick={() => setTab('leads')}><Users size={17} /> Website Leads</button>
+        <button className={`nav ${tab === 'report' ? 'active' : ''}`} onClick={() => setTab('report')}><PieChartIcon size={17} /> Website Report</button>
+        <div className="navLabel navLabelSpaced">LINKEDIN LEADS</div>
+        <button className={`nav ${tab === 'linkedin-dashboard' ? 'active' : ''}`} onClick={() => setTab('linkedin-dashboard')}><LayoutDashboard size={17} /> LinkedIn Dashboard</button>
+        <button className={`nav ${tab === 'linkedin-campaigns' || tab === 'linkedin-campaign' ? 'active' : ''}`} onClick={() => setTab('linkedin-campaigns')}><MessageSquare size={17} /> LinkedIn Campaigns</button>
+        <button className={`nav ${tab === 'linkedin-leads' ? 'active' : ''}`} onClick={() => setTab('linkedin-leads')}><Users size={17} /> LinkedIn Leads</button>
       </>}
       <div className="sidebarBottom">
         <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}{isAdmin ? ' · Admin' : ''}</b><small>{user.email}</small></div></div>
@@ -721,19 +750,22 @@ export default function App() {
       </div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : 'LEAD GENERATION'}</span><h1>{isAdmin ? 'Admin dashboard' : tab === 'dashboard' ? 'Dashboard' : tab === 'campaigns' ? 'All campaigns' : tab === 'leads' ? 'All leads' : 'Report'}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}</div></header>
+      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : isLinkedInTab(tab) ? 'LINKEDIN LEADS' : 'WEBSITE LEADS'}</span><h1>{pageTitle(tab, isAdmin)}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && !isLinkedInTab(tab) && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}{!isAdmin && isLinkedInTab(tab) && <button className="primary" onClick={() => setShowLinkedInForm(true)}><Plus size={17} /> New LinkedIn campaign</button>}</div></header>
       {error && <div className="error">{error}</div>}
-      {isAdmin ? <AdminDashboard token={token} onUnauthorized={logout} /> : <>
-      <section className="stats"><div className="stat"><span>Campaigns</span><strong>{campaigns.length}</strong><small><LayoutDashboard size={14} /> Your campaigns</small></div><div className="stat"><span>Leads saved</span><strong>{allLeads}</strong><small><Users size={14} /> Across campaigns</small></div><div className="stat"><span>Active campaigns</span><strong>{campaigns.filter(c => ['running', 'queued', 'processing_submissions'].includes(c.status)).length}</strong><small><Activity size={14} /> Processing now</small></div><div className="stat"><span>Provider status</span><strong className="providerValue">{health?.providers?.apify ? 'Apify' : 'Not configured'}</strong><small><Globe2 size={14} /> API credentials</small></div></section>
+      {isAdmin ? <AdminDashboard token={token} onUnauthorized={logout} /> : isLinkedInTab(tab) ? <LinkedInWorkspace token={token} tab={tab} showForm={showLinkedInForm} onShowForm={setShowLinkedInForm} onTab={next => setTab(next)} onError={setError} /> : <>
+      {tab !== 'campaigns' && tab !== 'leads' && <section className="stats"><div className="stat"><span>Campaigns</span><strong>{campaigns.length}</strong><small><LayoutDashboard size={14} /> Your campaigns</small></div><div className="stat"><span>Leads saved</span><strong>{allLeads}</strong><small><Users size={14} /> Across campaigns</small></div><div className="stat"><span>Active campaigns</span><strong>{campaigns.filter(c => ['running', 'queued', 'processing_submissions'].includes(c.status)).length}</strong><small><Activity size={14} /> Processing now</small></div><div className="stat"><span>Provider status</span><strong className="providerValue">{health?.providers?.apify ? 'Apify' : 'Not configured'}</strong><small><Globe2 size={14} /> API credentials</small></div></section>}
       {tab === 'dashboard' ? <section className="panel campaignListPanel">
         <div className="panelHead"><div><h2>Campaigns</h2><p>Only campaigns you created appear here.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
         {campaigns.length === 0 ? <div className="empty"><div className="emptyIcon"><Search size={24} /></div><h3>No campaigns yet</h3><p>Create your first campaign with category, location, and AI prompt.</p><button className="primary" onClick={() => setShowForm(true)}><Plus size={16} /> Create campaign</button></div> : <div className="campaignItems">{campaigns.map(c => <div key={c.id} className="campaignItem">
           <span className="campaignItemTop"><b>{c.name}</b><span className={`pill ${c.status}`}>{c.status}</span></span>
           <small>{campaignCategoryLabel(c)} · {campaignLocationLabel(c)}</small>
-          <span className="campaignItemBottom"><span>{c.saved || 0} leads</span><button type="button" className="secondary" onClick={() => selectCampaign(c.id)}>View leads →</button></span>
-          <div className="campaignActions">
-            <button type="button" className="secondary" onClick={() => setPromptCampaign(c)}><FileText size={14} /> View prompt</button>
-            <button type="button" className="secondary" onClick={() => setDuplicateSource(c)}><Copy size={14} /> Duplicate</button>
+          <div className="campaignItemBottom dashboardActions">
+            <span>{c.saved || 0} leads</span>
+            <div className="campaignActions">
+              <button type="button" className="secondary" onClick={() => setPromptCampaign(c)}><FileText size={14} /> View prompt</button>
+              <button type="button" className="secondary" onClick={() => setDuplicateSource(c)}><Copy size={14} /> Duplicate</button>
+              <button type="button" className="secondary" onClick={() => selectCampaign(c.id)}>View leads →</button>
+            </div>
           </div>
           {c.error && <small className="errorText">{c.error}</small>}
         </div>)}</div>}
@@ -1488,111 +1520,66 @@ function submissionPillClass(rawStatus?: string) {
   return 'queued'
 }
 
-function websiteHost(url?: string) {
-  if (!url) return '—'
-  try {
-    return new URL(url).hostname
-  } catch {
-    return url
-  }
-}
-
 function uniqueValues(values: (string | undefined)[]) {
   return [...new Set(values.map(v => (v || '').trim()).filter(Boolean))]
 }
 
-type LeadHover = { lead: Lead; left: number; top?: number; bottom?: number }
-
-const POPOVER_WIDTH = 380
-const POPOVER_MAX_HEIGHT = 360
-
-function LeadPopover({ hover, onEnter, onLeave }: { hover: LeadHover; onEnter: () => void; onLeave: () => void }) {
-  const { lead } = hover
+function leadInfoLinks(lead: Lead): InfoLink[] {
+  const links: InfoLink[] = []
+  if (lead.website) links.push({ key: 'website', href: externalHref(lead.website), label: hostLabel(lead.website), title: lead.website, icon: <Globe2 size={13} />, external: true })
+  if (lead.contact_page) links.push({ key: 'contact', href: externalHref(lead.contact_page), label: 'Contact page', title: lead.contact_page, icon: <ExternalLink size={13} />, external: true })
   const emails = uniqueValues(lead.emails || [])
   const phones = uniqueValues([lead.phone, ...(lead.phones || [])])
-  const message = lead.generated_message || (lead.ai_message_error ? `AI message failed: ${lead.ai_message_error}` : 'No AI message generated yet.')
-  return <div className="leadPopover" style={{ left: hover.left, top: hover.top, bottom: hover.bottom, width: POPOVER_WIDTH, maxHeight: POPOVER_MAX_HEIGHT }} onMouseEnter={onEnter} onMouseLeave={onLeave}>
-    <b>{lead.name}</b>
-    <div className="popSection"><span className="popLabel">AI MESSAGE</span><p className={lead.generated_message ? 'popMessage' : 'popMessage muted'}>{message}</p></div>
-    <div className="popSection"><span className="popLabel">EMAIL</span>{emails.length ? emails.map(e => <a key={e} href={`mailto:${e}`}>{e}</a>) : <span className="muted">—</span>}</div>
-    <div className="popSection"><span className="popLabel">CONTACT</span>
-      {phones.length ? phones.map(p => <a key={p} href={`tel:${p}`}>{p}</a>) : <span className="muted">No phone found</span>}
-      {lead.contact_page && <a href={lead.contact_page} target="_blank" rel="noreferrer">Contact page</a>}
-    </div>
-  </div>
+  const emailLink = (e: string): InfoLink => ({ key: `email-${e}`, href: `mailto:${e}`, label: e, icon: <Mail size={13} /> })
+  const phoneLink = (p: string): InfoLink => ({ key: `phone-${p}`, href: `tel:${p}`, label: p, icon: <Phone size={13} /> })
+  if (emails[0]) links.push(emailLink(emails[0]))
+  if (phones[0]) links.push(phoneLink(phones[0]))
+  links.push(...emails.slice(1).map(emailLink), ...phones.slice(1).map(phoneLink))
+  return links
 }
 
 function LeadTable({ leads, showCampaignMeta = false }: { leads: Lead[]; showCampaignMeta?: boolean }) {
-  const [hover, setHover] = useState<LeadHover | null>(null)
-  const hideTimer = useRef<number | undefined>(undefined)
-
-  useEffect(() => () => window.clearTimeout(hideTimer.current), [])
-
-  function cancelHide() {
-    window.clearTimeout(hideTimer.current)
-  }
-
-  function scheduleHide() {
-    cancelHide()
-    hideTimer.current = window.setTimeout(() => setHover(null), 150)
-  }
-
-  function showLead(lead: Lead, e: React.MouseEvent<HTMLTableRowElement>) {
-    cancelHide()
-    const rect = e.currentTarget.getBoundingClientRect()
-    const left = Math.max(8, Math.min(e.clientX - 40, window.innerWidth - POPOVER_WIDTH - 8))
-    const fitsBelow = rect.bottom + POPOVER_MAX_HEIGHT + 8 <= window.innerHeight
-    setHover(fitsBelow
-      ? { lead, left, top: rect.bottom + 4 }
-      : { lead, left, bottom: window.innerHeight - rect.top + 4 })
-  }
-
   if (!leads.length) return <div className="empty compact"><Building2 size={24} /><h3>No leads saved yet</h3><p>When a campaign completes, discovered businesses will appear here.</p></div>
-  return (
-    <div className="tableWrap" onScroll={() => setHover(null)}>
-      {hover && <LeadPopover hover={hover} onEnter={cancelHide} onLeave={scheduleHide} />}
-      <table>
-        <thead>
-          <tr>
-            {showCampaignMeta && <th>DATE</th>}
-            {showCampaignMeta && <th>CAMPAIGN</th>}
-            {showCampaignMeta && <th>CATEGORY</th>}
-            {showCampaignMeta && <th>LOCATION</th>}
-            <th>BUSINESS</th>
-            <th>WEBSITE</th>
-            <th>SUBMISSION STATUS</th>
-            <th>SUBMIT PAGE MESSAGE / ERROR</th>
-            <th>CRAWL</th>
+  return <div className="tableWrap">
+    <table className={`leadsTable websiteLeadsTable ${showCampaignMeta ? 'withMeta' : ''}`}>
+      <thead>
+        <tr>
+          {showCampaignMeta && <th>DATE</th>}
+          {showCampaignMeta && <th>CAMPAIGN</th>}
+          <th>BUSINESS</th>
+          <th>OTHER INFORMATION</th>
+          <th>AI MESSAGE</th>
+          <th>SUBMISSION STATUS</th>
+          <th>SUBMIT PAGE MESSAGE</th>
+          <th>SUBMISSION DETAIL</th>
+        </tr>
+      </thead>
+      <tbody>
+        {leads.map(l => {
+          const message = l.generated_message || (l.ai_message_error ? `AI message failed: ${l.ai_message_error}` : '')
+          const campaignMeta = [campaignLeadCategory(l), campaignLeadLocation(l)].filter(v => v !== '—').join('\n')
+          return <tr key={l.id}>
+            {showCampaignMeta && <td>{formatDate(l.created_at)}</td>}
+            {showCampaignMeta && <td className="nameCell">
+              <b>{l.campaign_name || '—'}</b>
+              {campaignMeta && <ExpandableText content={campaignMeta} lines={3} className="metaCell" />}
+            </td>}
+            <td className="nameCell">
+              <b>{l.name || '—'}</b>
+              {l.address && <ExpandableText content={l.address} lines={2} className="metaCell" />}
+            </td>
+            <td><OtherInfo links={leadInfoLinks(l)} /></td>
+            <td><ExpandableText content={message} muted={!l.generated_message} /></td>
+            <td><div className="statusCell">
+              <span className={`pill ${submissionPillClass(l.form_submit_status)}`}>{submissionStatusLabel(l.form_submit_status)}</span>
+              {l.crawl_status && <small className={l.crawl_status === 'completed' ? '' : 'failed'}>Crawl: {l.crawl_status.split('_').join(' ')}</small>}
+            </div></td>
+            <td><ExpandableText content={l.submit_page_message} className="compactCell" /></td>
+            <td><ExpandableText content={l.form_submit_message || l.form_qualification_detail} className="compactCell" /></td>
           </tr>
-        </thead>
-        <tbody>
-          {leads.map(l => (
-            <tr key={l.id} className={`leadRow ${hover?.lead.id === l.id ? 'hovered' : ''}`} onMouseEnter={e => showLead(l, e)} onMouseLeave={scheduleHide}>
-              {showCampaignMeta && <td>{formatDate(l.created_at)}</td>}
-              {showCampaignMeta && <td><b>{l.campaign_name || '—'}</b></td>}
-              {showCampaignMeta && <td>{campaignLeadCategory(l)}</td>}
-              {showCampaignMeta && <td>{campaignLeadLocation(l)}</td>}
-              <td><b>{l.name}</b></td>
-              <td>{l.website ? <a href={l.website} target="_blank" rel="noreferrer">{websiteHost(l.website)}</a> : '—'}</td>
-              <td>
-                <span className={`pill ${submissionPillClass(l.form_submit_status)}`}>
-                  {submissionStatusLabel(l.form_submit_status)}
-                </span>
-              </td>
-              <td>
-                <small className="sub">
-                  {l.submit_page_message || l.form_submit_message || '—'}
-                </small>
-              </td>
-              <td>
-                <span className={`pill ${l.crawl_status === 'completed' ? 'completed' : 'failed'}`}>
-                  {l.crawl_status || '—'}
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
+        })}
+      </tbody>
+    </table>
+  </div>
 }
+

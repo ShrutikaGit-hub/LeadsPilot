@@ -16,11 +16,14 @@ from bson import ObjectId
 from redis import Redis
 
 from .db import client, campaigns, leads, users, password_resets
+from .linkedin.routes import router as linkedin_router
+from .linkedin.scheduler import start_scheduler, stop_scheduler
 from .config import (
     CORS_ORIGINS,
     MAX_LEADS_PER_CAMPAIGN,
     APIFY_API_TOKEN,
     APIFY_ACTOR_ID,
+    LINKEDIN_APIFY_ACTOR_ID,
     REDIS_URL,
     GEMINI_API_KEY,
     LEAD_SUBMIT_TIMEOUT_SECONDS,
@@ -56,6 +59,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(linkedin_router)
 
 
 @app.middleware("http")
@@ -122,6 +126,7 @@ def health():
         "gemini_configured": bool(GEMINI_API_KEY),
         "providers": {
             "apify": bool(APIFY_API_TOKEN and APIFY_ACTOR_ID),
+            "linkedin_apify": bool(APIFY_API_TOKEN and LINKEDIN_APIFY_ACTOR_ID),
         },
         "queues": {"discovery": "Celery", "browser": "Celery"},
     }
@@ -912,6 +917,7 @@ def config():
         "admin_login_configured": admin_configured(),
         "providers": {
             "apify": bool(APIFY_API_TOKEN and APIFY_ACTOR_ID),
+            "linkedin_apify": bool(APIFY_API_TOKEN and LINKEDIN_APIFY_ACTOR_ID),
         },
     }
 
@@ -927,6 +933,12 @@ def serialize(doc):
     return doc
 
 
+@app.on_event("startup")
+def startup():
+    start_scheduler()
+
+
 @app.on_event("shutdown")
 def shutdown():
+    stop_scheduler()
     client.close()
