@@ -37,7 +37,7 @@ export default function LinkedInWorkspace({
   const [campaignProfiles, setCampaignProfiles] = useState<string[]>([])
   const [allProfiles, setAllProfiles] = useState<string[]>([])
   const [profileOptions, setProfileOptions] = useState<LinkedInProfileOption[]>([])
-  const [addingProfiles, setAddingProfiles] = useState(false)
+  const [addingProfilesId, setAddingProfilesId] = useState('')
   const [allLeads, setAllLeads] = useState<LinkedInLead[]>([])
   const [allTotal, setAllTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -263,6 +263,7 @@ export default function LinkedInWorkspace({
   }
 
   const selectedCampaign = campaigns.find(c => c.id === selectedId) || null
+  const addingProfilesCampaign = campaigns.find(c => c.id === addingProfilesId) || null
 
   return <>
     {notice && <div className="success">{notice}</div>}
@@ -274,6 +275,7 @@ export default function LinkedInWorkspace({
       onRetry={retry}
       onCancel={cancel}
       onSchedule={toggleSchedule}
+      onAddProfiles={campaign => setAddingProfilesId(campaign.id)}
       onExport={exportCampaign}
     />}
     {campaignsTab && <LinkedInCampaigns
@@ -290,7 +292,6 @@ export default function LinkedInWorkspace({
       profileOptions={profileOptions}
       profiles={campaignProfiles}
       onProfiles={values => { setCampaignProfiles(values); setCampaignPage(1) }}
-      onAddProfiles={() => setAddingProfiles(true)}
       onRefresh={async () => {
         const list = await loadOverview()
         if (selectedId) await loadCampaignLeads(selectedId)
@@ -327,11 +328,11 @@ export default function LinkedInWorkspace({
       onPage={setPage}
       onExport={exportLeads}
     />}
-    {addingProfiles && selectedCampaign && <AddProfilesForm
-      campaign={selectedCampaign}
+    {addingProfilesCampaign && <AddProfilesForm
+      campaign={addingProfilesCampaign}
       maxProfiles={config?.max_profiles || 100}
-      onClose={() => setAddingProfiles(false)}
-      onSubmit={urls => addProfiles(selectedCampaign.id, urls)}
+      onClose={() => setAddingProfilesId('')}
+      onSubmit={urls => addProfiles(addingProfilesCampaign.id, urls)}
     />}
     {showForm && <LinkedInCampaignForm
       config={config}

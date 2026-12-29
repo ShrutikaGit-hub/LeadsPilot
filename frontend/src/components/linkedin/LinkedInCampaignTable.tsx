@@ -1,4 +1,4 @@
-import { Download, Pause, Play, RefreshCw, Users, XCircle } from 'lucide-react'
+import { Download, Pause, Play, RefreshCw, UserPlus, Users, XCircle } from 'lucide-react'
 import { campaignProfileLabel, campaignStatus, isDaily, scheduleLabel, type LinkedInCampaign } from '../../services/linkedinService'
 
 function formatDate(value?: string) {
@@ -21,6 +21,7 @@ export default function LinkedInCampaignTable({
   onRetry,
   onCancel,
   onSchedule,
+  onAddProfiles,
   onExport,
 }: {
   campaigns: LinkedInCampaign[]
@@ -28,6 +29,7 @@ export default function LinkedInCampaignTable({
   onRetry: (id: string) => void
   onCancel: (id: string) => void
   onSchedule: (campaign: LinkedInCampaign) => void
+  onAddProfiles: (campaign: LinkedInCampaign) => void
   onExport: (id: string) => void
 }) {
   if (!campaigns.length) {
@@ -75,6 +77,7 @@ export default function LinkedInCampaignTable({
                 {daily && <button type="button" className="secondary" title={campaign.schedule_enabled ? 'Pause daily runs' : 'Resume daily runs'} onClick={() => onSchedule(campaign)}>
                   {campaign.schedule_enabled ? <><Pause size={13} /> Pause</> : <><Play size={13} /> Resume</>}
                 </button>}
+                {daily && <button type="button" className="secondary" title="Add more profiles" onClick={() => onAddProfiles(campaign)}><UserPlus size={13} /> Add profiles</button>}
                 <button type="button" className="secondary" title="Export Excel" onClick={() => onExport(campaign.id)}><Download size={13} /> Export</button>
               </div>
             </td>

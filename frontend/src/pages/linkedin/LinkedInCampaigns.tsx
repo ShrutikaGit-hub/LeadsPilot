@@ -1,4 +1,4 @@
-import { Download, Pause, Play, RefreshCw, Search, UserPlus, Users } from 'lucide-react'
+import { Download, Pause, Play, RefreshCw, Search, Users } from 'lucide-react'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
 import { campaignProfileLabel as profileLabel, campaignStatus, isDaily, profileSlug, scheduleLabel, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
@@ -19,7 +19,6 @@ export default function LinkedInCampaigns({
   profileOptions,
   profiles,
   onProfiles,
-  onAddProfiles,
   onRefresh,
   onSelect,
   onSearch,
@@ -43,7 +42,6 @@ export default function LinkedInCampaigns({
   profileOptions: LinkedInProfileOption[]
   profiles: string[]
   onProfiles: (values: string[]) => void
-  onAddProfiles: (campaign: LinkedInCampaign) => void
   onRefresh: () => void
   onSelect: (id: string) => void
   onSearch: (value: string) => void
@@ -75,8 +73,7 @@ export default function LinkedInCampaigns({
           <h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2>
           <p>{selectedCampaign ? `${profileLabel(selectedCampaign)} · ${total} leads` : 'Choose a campaign from the left to view its leads.'}</p>
         </div>
-        {selectedCampaign && <div className="campaignActions linkedinActions">
-          {isDaily(selectedCampaign) && <button type="button" className="secondary" onClick={() => onAddProfiles(selectedCampaign)}><UserPlus size={15} /> Add profiles</button>}
+        {selectedCampaign && <div className="campaignActions">
           {selectedCampaign.status === 'failed' && <button className="secondary" onClick={() => onRetry(selectedCampaign.id)}>Retry</button>}
           {ACTIVE.includes(selectedCampaign.status) && <button className="secondary" onClick={() => onCancel(selectedCampaign.id)}>Cancel</button>}
           {isDaily(selectedCampaign) && !ACTIVE.includes(selectedCampaign.status) && selectedCampaign.status !== 'failed' &&

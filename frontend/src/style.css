@@ -632,17 +632,6 @@ tbody tr:hover {
     color: #8b9991;
 }
 
-.campaignLeadsPanel .campaignActions.linkedinActions {
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.campaignActions.linkedinActions .secondary {
-    padding-left: 10px;
-    padding-right: 10px;
-    gap: 5px;
-}
-
 .campaignTable {
     min-width: 860px;
 }
