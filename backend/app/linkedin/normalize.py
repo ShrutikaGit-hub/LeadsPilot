@@ -115,6 +115,20 @@ def dedupe_key(target_profile_url: str, comment_id: str, comment_url: str, comme
     return _stable_hash(profile_slug(target_profile_url) or target_profile_url, identity)
 
 
+POST_ID_RE = re.compile(r"(activity|ugcPost|share)(?::|%3A|-)(\d{10,})", re.I)
+
+
+def post_key(post_url: str, comment_url: str = "", post_id: str = "") -> str:
+    """Stable identity for the post a comment was written on."""
+    for url in (post_url, comment_url):
+        match = POST_ID_RE.search(url or "")
+        if match:
+            return f"{match.group(1).lower()}:{match.group(2)}"
+    if post_id:
+        return f"activity:{post_id}" if post_id.isdigit() else post_id.lower()
+    return (post_url or "").split("?")[0].split("#")[0].rstrip("/").lower()
+
+
 def _commenter(item: dict) -> dict:
     actor = _nested(item, "actor", "commenter", "author")
     return {
@@ -207,6 +221,7 @@ def normalize_comment_record(item: dict, target_profile_url: str, target_profile
     key = dedupe_key(target_profile_url, comment_id, comment_url, comment_text, post["url"])
     return {
         "dedupe_key": key,
+        "post_key": post_key(post["url"], comment_url, _as_text(item.get("postId"))) or key,
         "target_profile": {
             "url": target_profile_url,
             "name": target_profile_name or commenter["name"] or None,

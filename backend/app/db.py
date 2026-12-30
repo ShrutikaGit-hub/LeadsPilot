@@ -28,8 +28,15 @@ try:
     linkedin_campaigns.create_index([("schedule", 1), ("schedule_enabled", 1), ("next_run_at", 1)], background=True)
     linkedin_leads.create_index([("campaign_id", 1), ("dedupe_key", 1)], unique=True, background=True)
     linkedin_leads.create_index([("campaign_id", 1), ("created_at", -1)], background=True)
+    linkedin_leads.create_index([("campaign_id", 1), ("post_key", 1)], background=True)
     linkedin_leads.create_index([("user_id", 1), ("created_at", -1)], background=True)
     linkedin_campaigns.create_index([("created_at", -1)], background=True)
     linkedin_leads.create_index([("created_at", -1)], background=True)
+    linkedin_leads.create_index([("site_key", 1), ("form_submit_status", 1)], background=True)
+    linkedin_leads.create_index([("campaign_id", 1), ("form_submit_status", 1)], background=True)
+    linkedin_leads.create_index(
+        [("email_sequence_active", 1), ("next_email_at", 1), ("email_status", 1)],
+        background=True,
+    )
 except Exception:
     pass

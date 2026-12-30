@@ -1562,20 +1562,20 @@ function LeadTable({ leads, showCampaignMeta = false }: { leads: Lead[]; showCam
             {showCampaignMeta && <td>{formatDate(l.created_at)}</td>}
             {showCampaignMeta && <td className="nameCell">
               <b>{l.campaign_name || '—'}</b>
-              {campaignMeta && <ExpandableText content={campaignMeta} lines={3} className="metaCell" />}
+              {campaignMeta && <ExpandableText content={campaignMeta} lines={4} className="metaCell" />}
             </td>}
             <td className="nameCell">
               <b>{l.name || '—'}</b>
-              {l.address && <ExpandableText content={l.address} lines={2} className="metaCell" />}
+              {l.address && <ExpandableText content={l.address} lines={4} className="metaCell" />}
             </td>
             <td><OtherInfo links={leadInfoLinks(l)} /></td>
-            <td><ExpandableText content={message} muted={!l.generated_message} /></td>
+            <td><ExpandableText content={message} lines={4} muted={!l.generated_message} /></td>
             <td><div className="statusCell">
               <span className={`pill ${submissionPillClass(l.form_submit_status)}`}>{submissionStatusLabel(l.form_submit_status)}</span>
               {l.crawl_status && <small className={l.crawl_status === 'completed' ? '' : 'failed'}>Crawl: {l.crawl_status.split('_').join(' ')}</small>}
             </div></td>
-            <td><ExpandableText content={l.submit_page_message} className="compactCell" /></td>
-            <td><ExpandableText content={l.form_submit_message || l.form_qualification_detail} className="compactCell" /></td>
+            <td><ExpandableText content={l.submit_page_message} lines={4} className="compactCell" /></td>
+            <td><ExpandableText content={l.form_submit_message || l.form_qualification_detail} lines={4} className="compactCell" /></td>
           </tr>
         })}
       </tbody>

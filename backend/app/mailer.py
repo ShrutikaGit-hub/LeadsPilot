@@ -15,11 +15,13 @@ def smtp_configured() -> bool:
     return bool(SMTP_HOST and SMTP_FROM)
 
 
-def send_email(to: str, subject: str, text: str, html: str = "") -> None:
+def send_email(to: str, subject: str, text: str, html: str = "", reply_to: str = "") -> None:
     message = EmailMessage()
     message["From"] = SMTP_FROM
     message["To"] = to
     message["Subject"] = subject
+    if reply_to and reply_to.strip() and reply_to.strip() != SMTP_FROM:
+        message["Reply-To"] = reply_to.strip()
     message.set_content(text)
     if html:
         message.add_alternative(html, subtype="html")
@@ -62,3 +64,15 @@ def send_password_reset_otp(to: str, name: str, otp: str, minutes: int) -> None:
     </div>
     """
     send_email(to, "Your LeadPilot password reset code", text, html)
+
+
+def send_linkedin_outreach_email(to: str, subject: str, body: str, reply_to: str = "") -> None:
+    if not smtp_configured():
+        raise RuntimeError("SMTP is not configured.")
+    escaped = html_escape(body or "").replace("\n", "<br>\n")
+    html = f"""
+    <div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#1f2933;line-height:1.5">
+      <p>{escaped}</p>
+    </div>
+    """
+    send_email(to, subject, body, html, reply_to=reply_to)

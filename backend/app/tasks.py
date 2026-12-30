@@ -18,6 +18,8 @@ from .config import (
     DISCOVERY_TASK_TIME_LIMIT_SECONDS,
     LINKEDIN_TASK_TIME_LIMIT_SECONDS,
 )
+from .linkedin.email_outreach import process_linkedin_lead_email
+from .linkedin.outreach import process_linkedin_lead_form
 from .linkedin.scheduler import start_scheduler, stop_scheduler
 from .linkedin.service import process_linkedin_campaign
 from .db import campaigns, leads
@@ -92,6 +94,83 @@ def run_campaign_task(campaign_id, query, city, provider, limit, auto_submit,
 )
 def run_linkedin_campaign_task(campaign_id):
     process_linkedin_campaign(campaign_id)
+
+
+@celery_app.task(
+    bind=True,
+    name="app.tasks.submit_linkedin_lead_task",
+    max_retries=100,
+    default_retry_delay=20,
+    acks_late=False,
+    soft_time_limit=LEAD_SUBMIT_TIMEOUT_SECONDS,
+    time_limit=LEAD_SUBMIT_TIMEOUT_SECONDS + 60,
+)
+def submit_linkedin_lead_task(self, lead_id, campaign_id):
+    """Resolve the company website, generate a post-based message, and fill the contact form."""
+    from hashlib import sha256
+    from urllib.parse import urlparse
+
+    from .db import linkedin_campaigns, linkedin_leads
+    from .linkedin.outreach import _complete_lead, known_website
+
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    lead = linkedin_leads.find_one({"_id": lead_id}) or {}
+    website = lead.get("outreach_website") or known_website(lead)
+    host = (urlparse(website).hostname or "").lower() if website else ""
+    if host:
+        lock_key = "leadpilot:form-domain:" + sha256(host.encode()).hexdigest()
+        lock_value = self.request.id or "worker"
+        lock_acquired = redis_client.set(
+            lock_key, lock_value, nx=True, ex=max(5, FORM_DOMAIN_COOLDOWN_SECONDS)
+        )
+        if not lock_acquired:
+            raise self.retry(countdown=max(10, FORM_DOMAIN_COOLDOWN_SECONDS // 2))
+
+    logger.info("LinkedIn campaign %s lead %s: contact-form fill starting", campaign_id, lead_id)
+    try:
+        return process_linkedin_lead_form(lead_id, campaign_id)
+    except SoftTimeLimitExceeded:
+        result = {
+            "form_submit_status": "failed",
+            "form_submit_message": "Stopped after the form-fill time limit; moved on to the next lead.",
+            "ai_message_status": "not_generated",
+        }
+        _complete_lead(lead_id, campaign_id, result)
+        return result
+    except Exception as exc:
+        result = {
+            "form_submit_status": "failed",
+            "form_submit_message": f"Form fill error: {type(exc).__name__}: {str(exc)[:200]}",
+            "ai_message_status": "not_generated",
+        }
+        _complete_lead(lead_id, campaign_id, result)
+        raise
+
+
+@celery_app.task(name="app.tasks.email_linkedin_lead_task", max_retries=0)
+def email_linkedin_lead_task(lead_id, campaign_id):
+    """Find a public email and send LinkedIn outreach or a follow-up."""
+    from .db import linkedin_leads
+
+    logger.info("LinkedIn campaign %s lead %s: outreach email starting", campaign_id, lead_id)
+    try:
+        return process_linkedin_lead_email(lead_id, campaign_id)
+    except Exception as exc:
+        logger.exception("LinkedIn fallback email failed for lead %s", lead_id)
+        linkedin_leads.update_one(
+            {"_id": lead_id, "email_status": {"$in": ["queued", "sending"]}},
+            {"$set": {
+                "email_status": "failed",
+                "email_sequence_active": False,
+                "next_email_at": None,
+                "email_error": f"Email error: {type(exc).__name__}: {str(exc)[:200]}",
+                "updated_at": datetime.now(timezone.utc),
+            }},
+        )
+        return {
+            "email_status": "failed",
+            "email_error": f"{type(exc).__name__}: {str(exc)[:200]}",
+        }
 
 
 @worker_ready.connect

@@ -16,13 +16,16 @@ from pymongo.errors import ServerSelectionTimeoutError
 from ..auth import get_current_user
 from ..config import (
     APIFY_API_TOKEN,
+    GEMINI_API_KEY,
     LINKEDIN_APIFY_ACTOR_ID,
     LINKEDIN_DAILY_RUN_HOUR,
     LINKEDIN_DEFAULT_MAX_COMMENTS,
     LINKEDIN_MAX_COMMENTS,
     LINKEDIN_MAX_PROFILES,
 )
+from ..default_linkedin_ai_prompt import DEFAULT_LINKEDIN_AI_PROMPT
 from ..db import linkedin_campaigns, linkedin_leads
+from ..mailer import smtp_configured
 from ..providers.linkedin_actors import (
     ALL_COMMENTS,
     all_comments_cap,
@@ -32,19 +35,34 @@ from ..providers.linkedin_actors import (
     supports_date_range,
 )
 from ..providers.linkedin_apify import abort_run
+from .dedupe import visible
 from .normalize import clean_phone
+from .email_outreach import FOLLOW_UP_INTERVAL_DAYS, parse_follow_up_days, start_email_outreach, stop_email_sequences
+from .outreach import skip_remaining_form_fills, start_form_filling
 from .scheduler import DAILY, IDLE_STATUSES, fresh_run_fields, next_daily_run, resolve_timezone
 from .urls import normalize_profile_url, profile_slug
 
 router = APIRouter(prefix="/api/linkedin", tags=["linkedin"])
 
-ACTIVE_STATUSES = ("pending", "queued", "running", "enriching")
+ACTIVE_STATUSES = ("pending", "queued", "running", "enriching", "processing_submissions")
 SORT_FIELDS = {
     "created_at": "created_at",
     "comment_date": "comment.date",
     "name": "lead.name",
     "company": "lead.company",
 }
+SUCCESS_FORM_STATUSES = ("confirmed", "attempted", "submitted")
+
+
+def _display_form_status(status) -> str:
+    value = status or "not_requested"
+    if value in SUCCESS_FORM_STATUSES:
+        return "submitted"
+    if value == "timeout":
+        return "failed"
+    if value == "already_submitted":
+        return "skipped"
+    return value
 
 
 class LinkedInCampaignIn(BaseModel):
@@ -53,10 +71,27 @@ class LinkedInCampaignIn(BaseModel):
     target_profile_url: Optional[str] = Field(default=None, max_length=400)
     timezone: Optional[str] = Field(default="", max_length=64)
     enrich_contacts: bool = True
+    form_fill_enabled: bool = True
+    authorized_outreach: bool = False
+    email_fallback_enabled: bool = False
+    authorized_email_outreach: bool = False
+    email_follow_up_days: Optional[list[int] | str] = None
+    sender_name: str = Field(default="", max_length=120)
+    sender_email: str = Field(default="", max_length=254)
+    sender_phone: str = Field(default="", max_length=40)
+    sender_company: str = Field(default="", max_length=120)
+    sender_website: str = Field(default="", max_length=240)
+    message_subject: str = Field(default="Business enquiry", max_length=160)
+    message_template: str = Field(default="", max_length=3000)
+    ai_prompt: str = Field(default="", max_length=50000)
 
 
 class LinkedInScheduleIn(BaseModel):
     enabled: bool
+    form_fill_enabled: Optional[bool] = None
+    authorized_outreach: Optional[bool] = None
+    email_fallback_enabled: Optional[bool] = None
+    authorized_email_outreach: Optional[bool] = None
 
 
 class LinkedInProfilesIn(BaseModel):
@@ -95,7 +130,7 @@ def serialize(doc):
             item[key] = value.replace(tzinfo=timezone.utc).isoformat()
         elif hasattr(value, "isoformat"):
             item[key] = value.isoformat()
-        elif isinstance(value, dict):
+        elif isinstance(value, (dict, list)):
             item[key] = serialize_nested(value)
     item.pop("raw", None)
     return item
@@ -163,20 +198,33 @@ def _lead_query(
     campaign_id: Optional[str] = None,
     q: Optional[str] = None,
     enrichment_status: Optional[str] = None,
+    form_submit_status: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
 ):
-    query: dict = {}
+    query: dict = visible()
     slugs = list(dict.fromkeys(s.strip().lower() for s in (profiles or "").split(",") if s.strip()))[:1000]
     if slugs:
-        pattern = "^https://www\\.linkedin\\.com/in/(" + "|".join(re.escape(s) for s in slugs) + ")/?$"
-        query["target_profile.url"] = {"$regex": pattern, "$options": "i"}
+        pattern = {"$regex": "^https://www\\.linkedin\\.com/in/(" + "|".join(re.escape(s) for s in slugs) + ")/?$", "$options": "i"}
+        query["$and"] = [{"$or": [{"target_profile.url": pattern}, {"also_commented.url": pattern}]}]
     if campaign_id:
         _require_campaign(campaign_id)
         query["campaign_id"] = {"$in": _id_candidates(campaign_id)}
     if enrichment_status:
         query["enrichment.status"] = enrichment_status
+    if form_submit_status:
+        if form_submit_status == "not_requested":
+            query["$and"] = list(query.get("$and") or []) + [{
+                "$or": [
+                    {"form_submit_status": {"$in": [None, "", "not_requested"]}},
+                    {"form_submit_status": {"$exists": False}},
+                ]
+            }]
+        elif form_submit_status in SUCCESS_FORM_STATUSES:
+            query["form_submit_status"] = {"$in": list(SUCCESS_FORM_STATUSES)}
+        else:
+            query["form_submit_status"] = form_submit_status
     created = {}
     start = _parse_day(from_date)
     end = _parse_day(to_date, end=True)
@@ -195,6 +243,7 @@ def _lead_query(
             {"post.content": pattern},
             {"post.author_name": pattern},
             {"target_profile.name": pattern},
+            {"also_commented.name": pattern},
             {"enrichment.business_email": pattern},
         ]
     return query
@@ -227,8 +276,20 @@ def _flatten_lead(doc, campaign_map=None):
     row["comment_date"] = comment.get("date")
     row["post_date"] = post.get("date")
     row["business_email"] = enrichment.get("business_email")
-    row["website"] = enrichment.get("company_website")
+    row["website"] = row.get("outreach_website") or enrichment.get("company_website")
     row["enrichment_status"] = enrichment.get("status")
+    row["form_submit_status"] = _display_form_status(row.get("form_submit_status"))
+    row["form_submit_message"] = row.get("form_submit_message") or ""
+    row["submit_page_message"] = row.get("submit_page_message") or ""
+    row["generated_message"] = row.get("generated_message") or ""
+    row["ai_message_error"] = row.get("ai_message_error") or ""
+    row["outreach_company"] = row.get("outreach_company") or row.get("company")
+    row["email_status"] = row.get("email_status") or "not_requested"
+    row["email_to"] = row.get("email_to") or ""
+    row["email_step"] = int(row.get("email_step") or 0)
+    row["email_error"] = row.get("email_error") or ""
+    row["email_message"] = row.get("email_message") or ""
+    row["email_history"] = row.get("email_history") or []
     return row
 
 
@@ -241,6 +302,8 @@ def _workbook(rows, filename):
         "Name", "LinkedIn Profile", "Job Title", "Company", "Post Content",
         "Original Post URL", "Business Email", "Website",
         "Business Phone", "Company LinkedIn", "Enrichment Status",
+        "Outreach Company", "Form Fill Status", "Page Message", "Form Fill Detail", "AI Message",
+        "Email To", "Email Status", "Email Step", "Next Email", "Email Error", "Email Message",
     ]
     sheet.append(headers)
     for cell in sheet[1]:
@@ -248,10 +311,11 @@ def _workbook(rows, filename):
         cell.fill = PatternFill("solid", fgColor="167D5A")
         cell.alignment = Alignment(vertical="top", wrap_text=True)
     for lead in rows:
+        commenters = [lead.get("target_profile") or {}] + list(lead.get("also_commented") or [])
         sheet.append([
             lead.get("campaign_name", ""),
-            (lead.get("target_profile") or {}).get("name") or "",
-            (lead.get("target_profile") or {}).get("url") or "",
+            ", ".join(c.get("name") or profile_slug(c.get("url") or "") for c in commenters if c.get("name") or c.get("url")),
+            "\n".join(c["url"] for c in commenters if c.get("url")),
             str(lead.get("comment_date") or "")[:10],
             lead.get("name") or "",
             lead.get("linkedin_profile") or "",
@@ -264,8 +328,19 @@ def _workbook(rows, filename):
             (lead.get("enrichment") or {}).get("business_phone") or "",
             (lead.get("enrichment") or {}).get("company_linkedin_url") or "",
             lead.get("enrichment_status") or "",
+            lead.get("outreach_company") or "",
+            _display_form_status(lead.get("form_submit_status")),
+            lead.get("submit_page_message") or "",
+            lead.get("form_submit_message") or "",
+            lead.get("generated_message") or "",
+            lead.get("email_to") or "",
+            lead.get("email_status") or "",
+            lead.get("email_step") or "",
+            str(lead.get("next_email_at") or "")[:19],
+            lead.get("email_error") or "",
+            lead.get("email_message") or "",
         ])
-    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18]
+    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 55]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
@@ -293,6 +368,11 @@ def linkedin_config(user=Depends(get_current_user)):
         "supports_daily_schedule": supports_daily_schedule(LINKEDIN_APIFY_ACTOR_ID),
         "max_profiles": LINKEDIN_MAX_PROFILES,
         "daily_run_hour": LINKEDIN_DAILY_RUN_HOUR,
+        "gemini_configured": bool(GEMINI_API_KEY),
+        "smtp_configured": smtp_configured(),
+        "email_follow_up_days": list(FOLLOW_UP_INTERVAL_DAYS),
+        "email_max_sends": len(FOLLOW_UP_INTERVAL_DAYS) + 1,
+        "default_ai_prompt": DEFAULT_LINKEDIN_AI_PROMPT,
     }
 
 
@@ -301,11 +381,14 @@ def linkedin_stats(user=Depends(get_current_user)):
     campaigns = list(linkedin_campaigns.find({}))
     return {
         "total_campaigns": len(campaigns),
-        "total_comments": linkedin_leads.count_documents({}),
+        "total_comments": linkedin_leads.count_documents(visible()),
         "total_unique_authors": len([
-            value for value in linkedin_leads.distinct("lead.linkedin_url") if value
+            value for value in linkedin_leads.distinct("lead.linkedin_url", visible()) if value
         ]),
-        "enriched_leads": linkedin_leads.count_documents({"enrichment.status": "enriched"}),
+        "enriched_leads": linkedin_leads.count_documents(visible({"enrichment.status": "enriched"})),
+        "forms_filled": linkedin_leads.count_documents(visible({
+            "form_submit_status": {"$in": ["confirmed", "attempted", "submitted"]},
+        })),
         "active_campaigns": sum(1 for c in campaigns if c.get("status") in ACTIVE_STATUSES),
     }
 
@@ -325,6 +408,50 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
     profile_urls = list(_parse_profiles(raw_urls).values())
     if len(profile_urls) > LINKEDIN_MAX_PROFILES:
         raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} LinkedIn profiles.")
+    form_fill_enabled = bool(payload.form_fill_enabled)
+    ai_prompt = (payload.ai_prompt or "").strip() or DEFAULT_LINKEDIN_AI_PROMPT
+    email_fallback_enabled = bool(payload.email_fallback_enabled)
+    outreach_enabled = form_fill_enabled or email_fallback_enabled
+    if form_fill_enabled:
+        if not payload.authorized_outreach:
+            raise HTTPException(400, "Confirm that you are authorized to contact these companies through their websites.")
+        if not all([
+            payload.sender_name.strip(),
+            payload.sender_email.strip(),
+            payload.sender_phone.strip(),
+            payload.sender_company.strip(),
+            payload.sender_website.strip(),
+            payload.message_subject.strip(),
+        ]):
+            raise HTTPException(400, "Sender name, email, phone, company, website, and message subject are required for form filling.")
+        if "@" not in payload.sender_email:
+            raise HTTPException(400, "Enter a valid sender email address.")
+        if not GEMINI_API_KEY and not payload.message_template.strip():
+            raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
+    if email_fallback_enabled:
+        if not payload.authorized_email_outreach:
+            raise HTTPException(400, "Confirm that you are authorized to email these companies.")
+        if not smtp_configured():
+            raise HTTPException(400, "Configure SMTP_HOST and SMTP_FROM in backend/.env to send outreach emails.")
+        if not all([
+            payload.sender_name.strip(),
+            payload.sender_email.strip(),
+            payload.sender_company.strip(),
+            payload.message_subject.strip(),
+        ]):
+            raise HTTPException(400, "Sender name, email, company, and message subject are required to email leads.")
+        if "@" not in payload.sender_email:
+            raise HTTPException(400, "Enter a valid sender email address.")
+        if not GEMINI_API_KEY and not payload.message_template.strip():
+            raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
+        try:
+            email_follow_up_days = parse_follow_up_days(
+                payload.email_follow_up_days if payload.email_follow_up_days is not None else list(FOLLOW_UP_INTERVAL_DAYS)
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
+    else:
+        email_follow_up_days = []
     tz_name = resolve_timezone((payload.timezone or "").strip())
     now = datetime.now(timezone.utc)
     campaign_id = str(uuid.uuid4())
@@ -348,6 +475,21 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
         "last_run_at": None,
         "last_run_added": 0,
         "enrich_contacts": bool(payload.enrich_contacts),
+        "form_fill_enabled": form_fill_enabled,
+        "authorized_outreach": bool(form_fill_enabled and payload.authorized_outreach),
+        "email_fallback_enabled": email_fallback_enabled,
+        "authorized_email_outreach": bool(email_fallback_enabled and payload.authorized_email_outreach),
+        "email_follow_up_days": email_follow_up_days,
+        "sender_name": payload.sender_name.strip(),
+        "sender_email": payload.sender_email.strip(),
+        "sender_phone": payload.sender_phone.strip(),
+        "sender_company": payload.sender_company.strip(),
+        "sender_website": payload.sender_website.strip(),
+        "message_subject": (payload.message_subject or "Business enquiry").strip(),
+        "message_template": payload.message_template,
+        "ai_prompt": ai_prompt if outreach_enabled else "",
+        "submission_total": 0,
+        "submission_completed": 0,
         "status": "scheduled",
         "total_comments": 0,
         "total_unique_authors": 0,
@@ -381,7 +523,7 @@ def get_campaign(campaign_id: str, user=Depends(get_current_user)):
 @router.post("/campaigns/{campaign_id}/start")
 def start_campaign(campaign_id: str, user=Depends(get_current_user)):
     campaign = _require_campaign(campaign_id)
-    if campaign.get("status") in ("queued", "running", "enriching"):
+    if campaign.get("status") in ("queued", "running", "enriching", "processing_submissions"):
         raise HTTPException(400, "This LinkedIn campaign is already running.")
     if not (APIFY_API_TOKEN and LINKEDIN_APIFY_ACTOR_ID):
         raise HTTPException(400, "Add APIFY_API_TOKEN and LINKEDIN_APIFY_ACTOR_ID to backend/.env and restart the backend.")
@@ -413,15 +555,78 @@ def start_campaign(campaign_id: str, user=Depends(get_current_user)):
 def cancel_campaign(campaign_id: str, user=Depends(get_current_user)):
     campaign = _require_campaign(campaign_id)
     if campaign.get("status") in IDLE_STATUSES:
-        raise HTTPException(400, "Only pending, queued, running, or enriching campaigns can be cancelled.")
-    if campaign.get("actor_run_id"):
+        raise HTTPException(400, "Only pending, queued, running, enriching, or form-filling campaigns can be cancelled.")
+    if campaign.get("actor_run_id") and campaign.get("status") in ("queued", "running", "enriching"):
         abort_run(campaign["actor_run_id"])
     linkedin_campaigns.update_one({"_id": campaign["_id"]}, {"$set": {
         "status": "cancelled",
         "cancel_requested": True,
         "updated_at": datetime.now(timezone.utc),
     }})
+    skip_remaining_form_fills(str(campaign["_id"]), "Campaign was cancelled before this form was filled.")
     return {"id": str(campaign["_id"]), "message": "LinkedIn campaign cancelled"}
+
+
+def _resume_outreach_fields(campaign: dict, payload: LinkedInScheduleIn) -> dict:
+    form_fill_enabled = campaign.get("form_fill_enabled") if payload.form_fill_enabled is None else bool(payload.form_fill_enabled)
+    email_fallback_enabled = (
+        campaign.get("email_fallback_enabled") if payload.email_fallback_enabled is None else bool(payload.email_fallback_enabled)
+    )
+    authorized_outreach = bool(payload.authorized_outreach) if payload.authorized_outreach is not None else bool(campaign.get("authorized_outreach"))
+    authorized_email = (
+        bool(payload.authorized_email_outreach)
+        if payload.authorized_email_outreach is not None
+        else bool(campaign.get("authorized_email_outreach"))
+    )
+    if form_fill_enabled:
+        if not authorized_outreach:
+            raise HTTPException(400, "Confirm that you are authorized to contact these companies through their websites.")
+        if not all([
+            (campaign.get("sender_name") or "").strip(),
+            (campaign.get("sender_email") or "").strip(),
+            (campaign.get("sender_phone") or "").strip(),
+            (campaign.get("sender_company") or "").strip(),
+            (campaign.get("sender_website") or "").strip(),
+            (campaign.get("message_subject") or "").strip(),
+        ]):
+            raise HTTPException(400, "Sender name, email, phone, company, website, and message subject are required for form filling.")
+        if not GEMINI_API_KEY and not (campaign.get("message_template") or "").strip():
+            raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
+    if email_fallback_enabled:
+        if not authorized_email:
+            raise HTTPException(400, "Confirm that you are authorized to email these companies.")
+        if not smtp_configured():
+            raise HTTPException(400, "Configure SMTP_HOST and SMTP_FROM in backend/.env to send outreach emails.")
+        if not all([
+            (campaign.get("sender_name") or "").strip(),
+            (campaign.get("sender_email") or "").strip(),
+            (campaign.get("sender_company") or "").strip(),
+            (campaign.get("message_subject") or "").strip(),
+        ]):
+            raise HTTPException(400, "Sender name, email, company, and message subject are required to email leads.")
+        if not GEMINI_API_KEY and not (campaign.get("message_template") or "").strip():
+            raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
+    fields = {
+        "form_fill_enabled": bool(form_fill_enabled),
+        "authorized_outreach": bool(form_fill_enabled and authorized_outreach),
+        "email_fallback_enabled": bool(email_fallback_enabled),
+        "authorized_email_outreach": bool(email_fallback_enabled and authorized_email),
+        "cancel_requested": False,
+    }
+    if (form_fill_enabled or email_fallback_enabled) and not (campaign.get("ai_prompt") or "").strip():
+        fields["ai_prompt"] = DEFAULT_LINKEDIN_AI_PROMPT
+    if email_fallback_enabled and not campaign.get("email_follow_up_days"):
+        fields["email_follow_up_days"] = list(FOLLOW_UP_INTERVAL_DAYS)
+    return fields
+
+
+def _start_resumed_outreach(campaign_id: str):
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    if campaign.get("status") not in IDLE_STATUSES:
+        return
+    if start_form_filling(campaign_id):
+        return
+    start_email_outreach(campaign_id)
 
 
 @router.post("/campaigns/{campaign_id}/schedule")
@@ -433,8 +638,62 @@ def update_schedule(campaign_id: str, payload: LinkedInScheduleIn, user=Depends(
     fields = {"schedule_enabled": payload.enabled, "schedule_hour": LINKEDIN_DAILY_RUN_HOUR, "updated_at": now}
     if payload.enabled:
         fields["next_run_at"] = next_daily_run(now, campaign.get("schedule_timezone") or "")
+        fields.update(_resume_outreach_fields(campaign, payload))
     linkedin_campaigns.update_one({"_id": campaign["_id"]}, {"$set": fields})
-    return {"id": str(campaign["_id"]), "message": "Daily schedule resumed" if payload.enabled else "Daily schedule paused"}
+    if payload.enabled:
+        _start_resumed_outreach(str(campaign["_id"]))
+        return {"id": str(campaign["_id"]), "message": "Campaign resumed"}
+    return {"id": str(campaign["_id"]), "message": "Daily schedule paused"}
+
+
+@router.delete("/campaigns/{campaign_id}")
+def delete_campaign(campaign_id: str, user=Depends(get_current_user)):
+    campaign = _require_campaign(campaign_id)
+    campaign_key = str(campaign["_id"])
+    if campaign.get("actor_run_id") and campaign.get("status") in ("queued", "running", "enriching"):
+        abort_run(campaign["actor_run_id"])
+    stop_email_sequences(campaign_key, "Campaign was deleted.")
+    skip_remaining_form_fills(campaign_key, "Campaign was deleted before this form was filled.")
+    linkedin_leads.delete_many({"campaign_id": {"$in": _id_candidates(campaign_key)}})
+    linkedin_campaigns.delete_one({"_id": campaign["_id"]})
+    return {"id": campaign_key, "message": "LinkedIn campaign deleted"}
+
+
+@router.put("/campaigns/{campaign_id}/profiles")
+def update_profiles(campaign_id: str, payload: LinkedInProfilesIn, user=Depends(get_current_user)):
+    incoming = _parse_profiles(payload.target_profile_urls)
+    updated = list(incoming.values())
+    if len(updated) > LINKEDIN_MAX_PROFILES:
+        raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} profiles.")
+    for _ in range(3):
+        campaign = _require_campaign(campaign_id)
+        if campaign.get("schedule") != DAILY:
+            raise HTTPException(400, "Profiles can only be edited on daily LinkedIn campaigns.")
+        current = _campaign_profiles(campaign)
+        result = linkedin_campaigns.update_one(
+            {"_id": campaign["_id"]},
+            {"$set": {
+                "target_profile_urls": updated,
+                "target_profile_url": updated[0],
+                "updated_at": datetime.now(timezone.utc),
+            }},
+        )
+        if result.modified_count or current == updated:
+            added = [url for url in updated if profile_slug(url) not in {profile_slug(item) for item in current}]
+            removed = [url for url in current if profile_slug(url) not in {profile_slug(item) for item in updated}]
+            parts = []
+            if added:
+                parts.append(f"added {len(added)}")
+            if removed:
+                parts.append(f"removed {len(removed)}")
+            summary = ", ".join(parts) if parts else "no profile changes"
+            return {
+                "id": str(campaign["_id"]),
+                "added": len(added),
+                "removed": len(removed),
+                "message": f"Profiles updated ({summary}). Changes apply from the next run.",
+            }
+    raise HTTPException(409, "This campaign was just updated. Please try again.")
 
 
 @router.post("/campaigns/{campaign_id}/profiles")
@@ -489,8 +748,10 @@ def list_profiles(campaign_id: Optional[str] = None, user=Depends(get_current_us
             if url == campaign.get("target_profile_url") and campaign.get("target_profile_name"):
                 entry["name"] = entry["name"] or campaign["target_profile_name"]
     grouped = linkedin_leads.aggregate([
-        {"$match": match},
-        {"$group": {"_id": "$target_profile.url", "name": {"$max": "$target_profile.name"}, "count": {"$sum": 1}}},
+        {"$match": visible(match)},
+        {"$project": {"commenters": {"$concatArrays": [["$target_profile"], {"$ifNull": ["$also_commented", []]}]}}},
+        {"$unwind": "$commenters"},
+        {"$group": {"_id": "$commenters.url", "name": {"$max": "$commenters.name"}, "count": {"$sum": 1}}},
     ])
     for row in grouped:
         slug = profile_slug(row.get("_id") or "")
@@ -512,13 +773,14 @@ def campaign_results(
     page_size: int = Query(default=25, ge=1, le=200),
     q: Optional[str] = None,
     enrichment_status: Optional[str] = None,
+    form_submit_status: Optional[str] = None,
     profiles: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
     campaign = _require_campaign(campaign_id)
-    query = _lead_query(campaign_id, q, enrichment_status, profiles=profiles)
+    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, profiles=profiles)
     total = linkedin_leads.count_documents(query)
     skip = (page - 1) * page_size
     rows = [
@@ -548,6 +810,7 @@ def list_leads(
     campaign_id: Optional[str] = None,
     q: Optional[str] = None,
     enrichment_status: Optional[str] = None,
+    form_submit_status: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
@@ -555,7 +818,7 @@ def list_leads(
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, from_date, to_date, profiles)
+    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles)
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     total = linkedin_leads.count_documents(query)
@@ -573,12 +836,13 @@ def export_leads(
     campaign_id: Optional[str] = None,
     q: Optional[str] = None,
     enrichment_status: Optional[str] = None,
+    form_submit_status: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, from_date, to_date, profiles)
+    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles)
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     rows = [_flatten_lead(x, campaign_map) for x in linkedin_leads.find(query).sort("created_at", -1)]

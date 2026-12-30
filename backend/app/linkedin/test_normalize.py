@@ -1,4 +1,4 @@
-from app.linkedin.normalize import normalize_comment_record
+from app.linkedin.normalize import normalize_comment_record, post_key
 from app.linkedin.urls import normalize_profile_url
 from datetime import datetime, timezone
 
@@ -120,9 +120,10 @@ def test_daily_campaign_helpers():
     record = normalize_batch_record(row, targets)
     assert record["target_profile"]["url"] == "https://www.linkedin.com/in/b-user"
     assert record["lead"]["name"] == "Lead"
-    # 11 AM in Kolkata is 05:30 UTC; a later time rolls to the next day.
-    assert next_daily_run(datetime(2026, 12, 29, 1, 0, tzinfo=timezone.utc), "Asia/Kolkata", 11) == datetime(2026, 12, 29, 5, 30, tzinfo=timezone.utc)
-    assert next_daily_run(datetime(2026, 12, 29, 6, 0, tzinfo=timezone.utc), "Asia/Kolkata", 11) == datetime(2026, 12, 30, 5, 30, tzinfo=timezone.utc)
+    # 9 AM in Kolkata is 03:30 UTC; a later time rolls to the next day.
+    assert next_daily_run(datetime(2026, 12, 29, 1, 0, tzinfo=timezone.utc), "Asia/Kolkata", 9) == datetime(2026, 12, 29, 3, 30, tzinfo=timezone.utc)
+    assert next_daily_run(datetime(2026, 12, 29, 4, 0, tzinfo=timezone.utc), "Asia/Kolkata", 9) == datetime(2026, 12, 30, 3, 30, tzinfo=timezone.utc)
+    assert post_key(HARVEST_SAMPLE["post"]["linkedinUrl"]) == post_key(HARVEST_SAMPLE["linkedinUrl"])
 
 
 if __name__ == "__main__":

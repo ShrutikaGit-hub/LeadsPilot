@@ -20,6 +20,13 @@ export type LinkedInCampaign = {
   max_results: number
   date_range?: string
   enrich_contacts?: boolean
+  form_fill_enabled?: boolean
+  authorized_outreach?: boolean
+  email_fallback_enabled?: boolean
+  authorized_email_outreach?: boolean
+  email_follow_up_days?: number[]
+  submission_total?: number
+  submission_completed?: number
   status: string
   total_comments: number
   total_unique_authors: number
@@ -35,6 +42,7 @@ export type LinkedInLead = {
   campaign_name?: string
   daily_campaign?: boolean
   target_profile?: { url?: string | null; name?: string | null }
+  also_commented?: { url?: string | null; name?: string | null }[]
   name?: string | null
   linkedin_profile?: string | null
   job_title?: string | null
@@ -47,6 +55,26 @@ export type LinkedInLead = {
   business_email?: string | null
   website?: string | null
   enrichment_status?: string | null
+  outreach_company?: string | null
+  outreach_website?: string | null
+  company_source?: string | null
+  website_source?: string | null
+  form_submit_status?: string | null
+  form_submit_message?: string | null
+  email_to?: string | null
+  email_status?: string | null
+  email_step?: number | null
+  email_error?: string | null
+  email_message?: string | null
+  email_sent_at?: string | null
+  next_email_at?: string | null
+  email_sequence_active?: boolean
+  email_history?: { step?: number; sent_at?: string; to?: string; subject?: string; status?: string }[]
+  submit_page_message?: string | null
+  form_qualification_detail?: string | null
+  generated_message?: string | null
+  ai_message_status?: string | null
+  ai_message_error?: string | null
   lead?: { name?: string | null; linkedin_url?: string | null; headline?: string | null; job_title?: string | null; company?: string | null }
   comment?: { id?: string | null; text?: string | null; url?: string | null; date?: string | null; reaction_count?: number | null }
   post?: { url?: string | null; content?: string | null; date?: string | null; author_name?: string | null; author_linkedin_url?: string | null; author_headline?: string | null }
@@ -67,6 +95,7 @@ export type LinkedInStats = {
   total_comments: number
   total_unique_authors: number
   enriched_leads: number
+  forms_filled?: number
   active_campaigns: number
 }
 
@@ -81,6 +110,11 @@ export type LinkedInConfig = {
   supports_daily_schedule?: boolean
   max_profiles?: number
   daily_run_hour?: number
+  gemini_configured?: boolean
+  smtp_configured?: boolean
+  email_follow_up_days?: number[]
+  email_max_sends?: number
+  default_ai_prompt?: string
 }
 
 export type LinkedInLeadPage = {
@@ -103,6 +137,19 @@ export type LinkedInCampaignPayload = {
   target_profile_urls: string[]
   timezone: string
   enrich_contacts: boolean
+  form_fill_enabled: boolean
+  authorized_outreach: boolean
+  email_fallback_enabled: boolean
+  authorized_email_outreach: boolean
+  email_follow_up_days: number[]
+  sender_name: string
+  sender_email: string
+  sender_phone: string
+  sender_company: string
+  sender_website: string
+  message_subject: string
+  message_template: string
+  ai_prompt: string
 }
 
 export function profileSlug(url?: string | null) {
@@ -119,12 +166,12 @@ export function campaignProfileLabel(campaign: LinkedInCampaign) {
   return campaign.target_profile_name || profileSlug(campaign.target_profile_url)
 }
 
-export function formatHour(hour = 11) {
+export function formatHour(hour = 9) {
   return `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`
 }
 
 export function campaignStatus(campaign: LinkedInCampaign) {
-  const active = ['pending', 'queued', 'running', 'enriching'].includes(campaign.status)
+  const active = ['pending', 'queued', 'running', 'enriching', 'processing_submissions'].includes(campaign.status)
   if (isDaily(campaign) && !campaign.schedule_enabled && !active) return 'paused'
   return campaign.status
 }
@@ -136,6 +183,47 @@ export function scheduleLabel(campaign: LinkedInCampaign) {
   if (!campaign.next_run_at) return daily
   const next = new Date(campaign.next_run_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
   return `${daily} · Next ${next}`
+}
+
+export function formFillStatusLabel(status?: string | null) {
+  const value = status || 'not_requested'
+  if (value === 'confirmed' || value === 'attempted' || value === 'submitted') return 'Submitted'
+  if (value === 'needs_review') return 'Needs review'
+  if (value === 'skipped' || value === 'already_submitted') return 'Skipped'
+  if (value === 'failed' || value === 'timeout') return 'Failed'
+  if (value === 'no_form') return 'No form'
+  if (value === 'no_website') return 'No website'
+  if (value === 'queued') return 'Queued'
+  if (value === 'not_requested') return 'Not requested'
+  return value.split('_').join(' ')
+}
+
+export function emailStatusLabel(status?: string | null, step?: number | null, max = 4) {
+  const value = status || 'not_requested'
+  if (value === 'sent') return step ? `Sent (${step})` : 'Sent'
+  if (value === 'queued' || value === 'sending') return 'Queued'
+  if (value === 'failed') return 'Failed'
+  if (value === 'no_email') return 'No email'
+  if (value === 'skipped') return 'Skipped'
+  if (value === 'stopped') return 'Stopped'
+  if (value === 'not_requested') return 'Not requested'
+  return value.split('_').join(' ')
+}
+
+export function emailStatusPillClass(status?: string | null) {
+  const value = status || 'not_requested'
+  if (value === 'sent') return 'completed'
+  if (value === 'failed') return 'failed'
+  if (value === 'queued' || value === 'sending') return 'queued'
+  return 'queued'
+}
+
+export function formFillPillClass(status?: string | null) {
+  const value = status || 'not_requested'
+  if (['confirmed', 'attempted', 'submitted'].includes(value)) return 'completed'
+  if (value === 'failed' || value === 'timeout') return 'failed'
+  if (value === 'queued') return 'queued'
+  return 'queued'
 }
 
 export function parseProfileList(value: string) {
@@ -210,8 +298,23 @@ export const linkedinService = {
       method: 'POST',
       body: JSON.stringify({ target_profile_urls: urls }),
     }),
-  setSchedule: (token: string, id: string, enabled: boolean) =>
-    request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/schedule`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+  updateProfiles: (token: string, id: string, urls: string[]) =>
+    request<{ id: string; added: number; removed: number; message: string }>(token, `/linkedin/campaigns/${id}/profiles`, {
+      method: 'PUT',
+      body: JSON.stringify({ target_profile_urls: urls }),
+    }),
+  deleteCampaign: (token: string, id: string) =>
+    request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}`, { method: 'DELETE' }),
+  setSchedule: (token: string, id: string, enabled: boolean, outreach?: {
+    form_fill_enabled: boolean
+    authorized_outreach: boolean
+    email_fallback_enabled: boolean
+    authorized_email_outreach: boolean
+  }) =>
+    request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/schedule`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled, ...(outreach || {}) }),
+    }),
   cancelCampaign: (token: string, id: string) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/cancel`, { method: 'POST' }),
   results: (token: string, id: string, params: URLSearchParams) =>

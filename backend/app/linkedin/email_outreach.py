@@ -1,0 +1,498 @@
+"""Email outreach for LinkedIn leads.
+
+When email outreach is enabled, every lead is emailed if a public address can
+be found in the LinkedIn post or on the company website. Follow-up delays are
+taken from the campaign sequence, defaulting to 2, 2, and 1 days.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from ..config import GEMINI_API_KEY
+from ..db import linkedin_campaigns, linkedin_leads
+from ..services import EMAIL_RE, crawl_website
+from .contact_lookup import fill_and_save_missing_contacts, stored_other_info_email
+from .dedupe import visible
+from .enrichment import SKIP_EMAIL_MARKERS, _public_email
+from .outreach import (
+    _gemini_generate,
+    _search_tools,
+    companies_match,
+    generate_linkedin_message,
+    known_website,
+    parse_ai_json,
+    post_content,
+    profile_company,
+    resolve_company_and_website,
+)
+
+logger = logging.getLogger("leadpilot.linkedin.email")
+
+FOLLOW_UP_INTERVAL_DAYS = (2, 2, 1)
+MAX_FOLLOW_UPS = 50
+MAX_FOLLOW_UP_DAYS = 3650
+EMAIL_FIELDS = (
+    "email_to", "email_source", "email_status", "email_step", "email_message",
+    "email_error", "email_sent_at", "next_email_at", "email_sequence_active",
+    "email_history", "email_ai_status", "email_ai_error",
+)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _text(value) -> str:
+    return str(value or "").strip()
+
+
+def parse_follow_up_days(value) -> list[int]:
+    """Parse a follow-up sequence such as [2, 2, 1] or '2, 2, 1'."""
+    if value is None or value == "":
+        return list(FOLLOW_UP_INTERVAL_DAYS)
+    if isinstance(value, str):
+        parts = [part.strip() for part in re.split(r"[,;\s]+", value) if part.strip()]
+        if not parts:
+            return []
+        try:
+            days = [int(part) for part in parts]
+        except ValueError as exc:
+            raise ValueError("Follow-up sequence must be whole days, for example 2, 2, 1.") from exc
+    elif isinstance(value, (list, tuple)):
+        try:
+            days = [int(item) for item in value]
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Follow-up sequence must be whole days, for example 2, 2, 1.") from exc
+    else:
+        raise ValueError("Follow-up sequence must be a list of days, for example 2, 2, 1.")
+    if len(days) > MAX_FOLLOW_UPS:
+        raise ValueError(f"A campaign can include up to {MAX_FOLLOW_UPS} follow-up emails.")
+    if any(day < 0 or day > MAX_FOLLOW_UP_DAYS for day in days):
+        raise ValueError(f"Each follow-up delay must be between 0 and {MAX_FOLLOW_UP_DAYS} days.")
+    return days
+
+
+def campaign_follow_up_days(campaign: dict) -> list[int]:
+    try:
+        return parse_follow_up_days(campaign.get("email_follow_up_days"))
+    except (TypeError, ValueError):
+        return list(FOLLOW_UP_INTERVAL_DAYS)
+
+
+def campaign_max_emails(campaign: dict) -> int:
+    return len(campaign_follow_up_days(campaign)) + 1
+
+
+def next_email_at(sent_at: datetime, completed_step: int, intervals=None) -> Optional[datetime]:
+    """Return the due time for the next send, or None when the sequence is finished."""
+    if sent_at.tzinfo is None:
+        sent_at = sent_at.replace(tzinfo=timezone.utc)
+    days = list(intervals if intervals is not None else FOLLOW_UP_INTERVAL_DAYS)
+    if completed_step < 1 or completed_step > len(days):
+        return None
+    return sent_at + timedelta(days=int(days[completed_step - 1]))
+
+
+def _usable_email(value: str) -> str:
+    email = _text(value).strip(".,;:()[]<>\"'")
+    if not email or not EMAIL_RE.fullmatch(email):
+        return ""
+    lowered = email.lower()
+    if any(marker in lowered for marker in SKIP_EMAIL_MARKERS):
+        return ""
+    return lowered
+
+
+def extract_emails_from_text(text: str) -> list[str]:
+    found = []
+    seen = set()
+    for match in EMAIL_RE.findall(text or ""):
+        email = _usable_email(match)
+        if not email or email in seen:
+            continue
+        seen.add(email)
+        found.append(email)
+    return found
+
+
+def lookup_email_with_ai(lead: dict, website: str, company: str) -> dict:
+    """Ask Gemini to find a public email that appears in the post or on the website."""
+    if not GEMINI_API_KEY:
+        return {"email": "", "source": "", "error": "GEMINI_API_KEY is not configured."}
+    content = post_content(lead)
+    prompt = f"""
+Find a public business email address for this LinkedIn outreach.
+
+Company: {company or "(unknown)"}
+Company website: {website or "(none)"}
+LinkedIn post content:
+{content or "(no post content)"}
+
+Rules:
+- Look in the LinkedIn post first. If the post itself contains an email, use that.
+- Then look on the company website, including contact, about, and footer pages.
+- Return only an email that is actually written in the post or published on the website.
+- Do not guess, invent, or construct an email from a person's name.
+- Skip noreply, privacy, and example.com addresses.
+- If no real email is present, leave email empty.
+
+Return ONLY JSON:
+{{"email": "", "source": "post"|"website"|"none", "reason": ""}}
+"""
+    tools = None
+    if website:
+        try:
+            from google.genai import types
+            tools = [types.Tool(url_context=types.UrlContext())]
+        except Exception:
+            tools = _search_tools()
+    try:
+        raw = _gemini_generate(prompt, tools=tools)
+    except Exception:
+        try:
+            raw = _gemini_generate(prompt, tools=_search_tools() if not website else None)
+        except Exception as exc:
+            return {"email": "", "source": "", "error": f"{type(exc).__name__}: {str(exc)[:220]}"}
+    data = parse_ai_json(raw)
+    email = _usable_email(data.get("email") or "")
+    source = _text(data.get("source")).lower()
+    if source not in ("post", "website"):
+        source = "ai" if email else ""
+    if not email:
+        return {"email": "", "source": "", "error": ""}
+    return {"email": email, "source": source if source.startswith("ai") else f"ai_{source}", "error": ""}
+
+
+def resolve_recipient_email(lead: dict) -> dict:
+    """Find a public business email from the post, website, AI lookup, or enrichment."""
+    content = post_content(lead)
+    post_emails = extract_emails_from_text(content)
+    if post_emails:
+        return {"email": post_emails[0], "source": "post"}
+
+    website = _text(lead.get("outreach_website") or known_website(lead))
+    company = _text(lead.get("outreach_company") or profile_company(lead))
+    profile = profile_company(lead)
+    stored = _text(
+        (lead.get("enrichment") or {}).get("business_email")
+        or lead.get("business_email")
+    )
+    if website:
+        try:
+            crawled = crawl_website(website) or {}
+            email = _usable_email(_public_email(crawled.get("emails") or []) or "")
+            if email:
+                return {"email": email, "source": "website_crawl"}
+        except Exception:
+            logger.exception("Could not crawl %s for an outreach email", website)
+
+    ai_lookup = lookup_email_with_ai(lead, website, company)
+    if ai_lookup.get("email"):
+        return {"email": ai_lookup["email"], "source": ai_lookup.get("source") or "ai"}
+
+    stored_email = _usable_email(stored)
+    lookup_source = _text((lead.get("enrichment") or {}).get("source"))
+    if stored_email and "leads_scraper" in lookup_source:
+        return {"email": stored_email, "source": "leads_scraper"}
+    if stored_email and (not company or not profile or companies_match(company, profile)):
+        return {"email": stored_email, "source": "enrichment"}
+    return {"email": "", "source": ""}
+
+
+def find_previous_linkedin_email(campaign_id: str, email: str, exclude_id=None) -> Optional[dict]:
+    address = _text(email).lower()
+    if not address:
+        return None
+    query = {
+        "campaign_id": campaign_id,
+        "email_to": address,
+        "email_status": {"$in": ["sent", "queued", "sending"]},
+        "email_step": {"$gte": 1},
+    }
+    if exclude_id:
+        query["_id"] = {"$ne": exclude_id}
+    return linkedin_leads.find_one(visible(query), sort=[("email_sent_at", -1)])
+
+
+def generate_linkedin_email_message(lead: dict, campaign: dict, website: str, company: str, step: int):
+    max_emails = campaign_max_emails(campaign)
+    if step <= 1:
+        existing = _text(lead.get("generated_message") or lead.get("email_message"))
+        if existing:
+            return existing, "reused", ""
+        return generate_linkedin_message(lead, campaign, website, company)
+
+    previous = _text(lead.get("email_message") or lead.get("generated_message"))
+    extra = (
+        f"This is follow-up email {step} of {max_emails}.\n"
+        "Write a shorter follow-up of 40-70 words. Do not repeat the full original pitch. "
+        "Mention that you reached out earlier. Keep one CTA and the sender name.\n"
+        f"Previous message:\n{previous or '(not available)'}\n\n"
+    )
+    follow_up_campaign = {
+        **campaign,
+        "ai_prompt": extra + _text(campaign.get("ai_prompt")),
+    }
+    return generate_linkedin_message(lead, follow_up_campaign, website, company)
+
+
+def _email_enabled(campaign: dict) -> bool:
+    return bool(campaign.get("email_fallback_enabled") and campaign.get("authorized_email_outreach"))
+
+
+def maybe_queue_email_outreach(lead_id: str, campaign_id: str) -> bool:
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    if not _email_enabled(campaign):
+        return False
+    if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
+        return False
+
+    claimed = linkedin_leads.find_one_and_update(
+        {"_id": lead_id, "email_status": {"$nin": ["queued", "sending", "sent"]}},
+        {"$set": {
+            "email_status": "queued",
+            "email_error": "",
+            "email_sequence_active": False,
+            "updated_at": _now(),
+        }},
+    )
+    if not claimed:
+        return False
+    from ..tasks import email_linkedin_lead_task
+    try:
+        email_linkedin_lead_task.apply_async(args=[str(lead_id), str(campaign_id)], queue="discovery")
+    except Exception as exc:
+        logger.exception("Could not queue LinkedIn outreach email for lead %s", lead_id)
+        _save_email(lead_id, {
+            "email_status": "failed",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": f"Could not queue email: {str(exc)[:200]}",
+        })
+        return False
+    logger.info("LinkedIn campaign %s queued outreach email for lead %s", campaign_id, lead_id)
+    return True
+
+
+def maybe_queue_email_fallback(lead_id: str, campaign_id: str, form_status: str = "", form_message: str = "") -> bool:
+    """Queue email for every lead. Form-fill status is ignored."""
+    return maybe_queue_email_outreach(lead_id, campaign_id)
+
+
+def pending_email_leads(campaign_id: str) -> list[dict]:
+    leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
+    pending = []
+    for lead in leads:
+        status = lead.get("email_status")
+        if status in ("queued", "sending", "sent", "stopped", "skipped"):
+            continue
+        if int(lead.get("email_step") or 0) >= 1:
+            continue
+        pending.append(lead)
+    return pending
+
+
+def start_email_outreach(campaign_id: str) -> bool:
+    """Queue first-touch emails for leads that have not been emailed yet."""
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    if not _email_enabled(campaign):
+        return False
+    if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
+        return False
+    pending = pending_email_leads(campaign_id)
+    queued = 0
+    for lead in pending:
+        if maybe_queue_email_outreach(str(lead["_id"]), campaign_id):
+            queued += 1
+    if queued:
+        logger.info("LinkedIn campaign %s queued %d outreach emails", campaign_id, queued)
+    return queued > 0
+
+
+def stop_email_sequences(campaign_id: str, reason: str):
+    now = _now()
+    linkedin_leads.update_many(
+        visible({
+            "campaign_id": campaign_id,
+            "$or": [
+                {"email_sequence_active": True},
+                {"email_status": {"$in": ["queued", "sending"]}},
+            ],
+        }),
+        {"$set": {
+            "email_sequence_active": False,
+            "email_status": "stopped",
+            "next_email_at": None,
+            "email_error": reason,
+            "updated_at": now,
+        }},
+    )
+
+
+def _save_email(lead_id: str, result: dict):
+    fields = {k: v for k, v in result.items() if k in EMAIL_FIELDS}
+    fields["updated_at"] = _now()
+    linkedin_leads.update_one({"_id": lead_id}, {"$set": fields})
+
+
+def _ensure_outreach_target(lead_id: str, lead: dict) -> dict:
+    if lead.get("outreach_website") or lead.get("outreach_company"):
+        return lead
+    resolved = resolve_company_and_website(lead)
+    website = resolved.get("outreach_website") or ""
+    linkedin_leads.update_one({"_id": lead_id}, {"$set": {
+        "outreach_company": resolved.get("outreach_company"),
+        "company_source": resolved.get("company_source"),
+        "outreach_website": website or None,
+        "website_source": resolved.get("website_source"),
+        "updated_at": _now(),
+        **({"website": website} if website else {}),
+    }})
+    return linkedin_leads.find_one({"_id": lead_id}) or lead
+
+
+def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
+    from ..mailer import send_linkedin_outreach_email, smtp_configured
+
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    lead = linkedin_leads.find_one({"_id": lead_id})
+    if not lead:
+        return {"email_status": "failed", "email_error": "Lead was not found."}
+
+    claimed = linkedin_leads.find_one_and_update(
+        {"_id": lead_id, "email_status": "queued"},
+        {"$set": {"email_status": "sending", "updated_at": _now()}},
+    )
+    if not claimed:
+        return {"status": "already_claimed"}
+    lead = linkedin_leads.find_one({"_id": lead_id}) or lead
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or campaign
+
+    if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
+        result = {
+            "email_status": "stopped",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": "Campaign was cancelled before this email was sent.",
+        }
+        _save_email(lead_id, result)
+        return result
+
+    if not _email_enabled(campaign):
+        result = {
+            "email_status": "skipped",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": "Email outreach is not enabled for this campaign.",
+        }
+        _save_email(lead_id, result)
+        return result
+
+    if not smtp_configured():
+        result = {
+            "email_status": "failed",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": "SMTP is not configured.",
+        }
+        _save_email(lead_id, result)
+        return result
+
+    lead = _ensure_outreach_target(lead_id, lead)
+    if not stored_other_info_email(lead):
+        fill_and_save_missing_contacts([lead])
+        lead = linkedin_leads.find_one({"_id": lead_id}) or lead
+    recipient = _text(lead.get("email_to")).lower()
+    source = _text(lead.get("email_source"))
+    if not recipient:
+        resolved = resolve_recipient_email(lead)
+        recipient = _text(resolved.get("email")).lower()
+        source = _text(resolved.get("source"))
+
+    if not recipient:
+        result = {
+            "email_status": "no_email",
+            "email_to": "",
+            "email_source": source,
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": "No public email was found in Other information, the LinkedIn post, the company website, or the leads scraper.",
+        }
+        _save_email(lead_id, result)
+        return result
+
+    step = int(lead.get("email_step") or 0) + 1
+    if step == 1:
+        previous = find_previous_linkedin_email(campaign_id, recipient, exclude_id=lead_id)
+        if previous:
+            result = {
+                "email_status": "skipped",
+                "email_to": recipient,
+                "email_source": source,
+                "email_sequence_active": False,
+                "next_email_at": None,
+                "email_error": "This email address was already contacted in this campaign.",
+            }
+            _save_email(lead_id, result)
+            return result
+
+    website = _text(lead.get("outreach_website") or known_website(lead))
+    company = _text(lead.get("outreach_company") or profile_company(lead))
+    message, ai_status, ai_error = generate_linkedin_email_message(
+        lead, campaign, website, company, step,
+    )
+    subject = _text(campaign.get("message_subject")) or "Business enquiry"
+
+    try:
+        send_linkedin_outreach_email(
+            recipient, subject, message, reply_to=_text(campaign.get("sender_email")),
+        )
+    except Exception as exc:
+        result = {
+            "email_status": "failed",
+            "email_to": recipient,
+            "email_source": source,
+            "email_message": message,
+            "email_ai_status": ai_status,
+            "email_ai_error": ai_error,
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": f"{type(exc).__name__}: {str(exc)[:220]}",
+        }
+        _save_email(lead_id, result)
+        return result
+
+    now = _now()
+    intervals = campaign_follow_up_days(campaign)
+    nxt = next_email_at(now, step, intervals)
+    history = list(lead.get("email_history") or [])
+    history.append({
+        "step": step,
+        "sent_at": now,
+        "to": recipient,
+        "subject": subject,
+        "status": "sent",
+    })
+    result = {
+        "email_status": "sent",
+        "email_to": recipient,
+        "email_source": source,
+        "email_message": message,
+        "email_step": step,
+        "email_sent_at": now,
+        "email_error": "",
+        "email_ai_status": ai_status,
+        "email_ai_error": ai_error,
+        "email_history": history[-20:],
+        "email_sequence_active": bool(nxt),
+        "next_email_at": nxt,
+    }
+    _save_email(lead_id, result)
+    logger.info(
+        "LinkedIn campaign %s sent email %s/%s to %s for lead %s",
+        campaign_id, step, campaign_max_emails(campaign), recipient, lead_id,
+    )
+    return result

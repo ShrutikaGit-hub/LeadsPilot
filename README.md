@@ -44,7 +44,15 @@ LeadPilot discovers businesses through an Apify Actor, visits public business we
 
 ## LinkedIn Leads
 
-The sidebar has a separate **LinkedIn Leads** section. LinkedIn campaigns and leads are shared by every signed-in user, and any of them can manage a campaign. A LinkedIn campaign takes a name and up to 100 public profile URLs. Every day at 11:00 AM it collects the comments each profile wrote **on other people's posts in the last 24 hours**, stores the original post and author, and optionally enriches the original post author with publicly available business details. Each run skips comments already saved for that campaign. **Run now** collects the last 24 hours immediately, and **Pause** stops future daily runs. **Add profiles** extends a campaign for later runs, and the **All profiles** dropdown filters leads by the profiles that commented.
+The sidebar has a separate **LinkedIn Leads** section. LinkedIn campaigns and leads are shared by every signed-in user, and any of them can manage a campaign. A LinkedIn campaign takes a name and up to 100 public profile URLs. Every day at 9:00 AM it collects the comments each profile wrote **on other people's posts in the last 24 hours**, stores the original post and author, and optionally enriches the original post author with publicly available business details. Each run skips comments already saved for that campaign, and each post appears only once per campaign even when several profiles comment on it. **Run now** collects the last 24 hours immediately, and **Pause** stops future daily runs. **Resume** asks separately for permission to fill contact forms and to send emails. Click a campaign on the dashboard to open it. **Edit profiles** adds or removes profiles for later runs, **Delete** removes a campaign and its leads, and the **All profiles** dropdown filters leads by the profiles that commented.
+
+When contact-form filling is enabled, the campaign continues after lead collection. For each lead it uses a website already stored in Other information when available. If the post names a different company than the author's profile, the company in the post is used. If no website is stored, Gemini looks up the official site from the post content and company name. Playwright then finds the contact form, Gemini writes a message from the post, and the form is filled. CAPTCHA and unsupported forms are skipped. Each lead shows a form-fill status in the leads table.
+
+If Other information has no email after the usual profile and website enrichment, LeadPilot looks up that lead with the Apify actor `peakydev/leads-scraper` and stores any email or phone it finds.
+
+Optional email outreach: LeadPilot can email every lead. It looks for a public email in the LinkedIn post, then on the company website, and Gemini can search those sources when a plain crawl misses an address. If Other information still has no email, it uses the leads scraper result. The first email is sent immediately. Follow-up delays are set on the campaign form and default to 2 days, then 2 days, then 1 day. Any follow-up sequence of whole days is allowed. SMTP must be configured. Replies go to the campaign sender email. Cancelled campaigns are not emailed.
+
+Default contact-form answers: How did you hear about us = Social Media, What are you looking for = Connection, Job title = Marketing Agency, Country = India, City = Pune, State = Maharashtra. Consent checkboxes below the form are ticked when they ask to be contacted about the enquiry. Override these with `FORM_FILL_*` in `backend/.env`.
 
 Daily runs need the backend and the Celery worker to stay running; a run missed while they were off starts when they come back. Set `LINKEDIN_DAILY_RUN_HOUR` in `backend/.env` and restart the backend and worker to change the time for all campaigns. A campaign without a timezone uses `Asia/Kolkata`.
 
@@ -53,8 +61,9 @@ Set these in `backend/.env` (the Apify token stays on the backend):
 - `APIFY_API_TOKEN` (already used by Website Leads)
 - `LINKEDIN_APIFY_ACTOR_ID=khadinakbar/linkedin-user-comments-reactions-scraper` (up to 2,000 comments per profile; post content is a preview of about 280 characters)
 - Optional: `LINKEDIN_ENRICHMENT_ACTOR_ID` and `LINKEDIN_COMPANY_ACTOR_ID`
+- `LINKEDIN_LEADS_SCRAPER_ACTOR_ID=peakydev/leads-scraper` (used when Other information has no email)
 
-LinkedIn campaigns use the same Redis/Celery discovery worker as Website Leads. Start that worker before creating a LinkedIn campaign.
+LinkedIn campaigns use the same Redis/Celery discovery worker as Website Leads. Contact-form filling uses the browser worker. Start both workers before creating a LinkedIn campaign with form filling enabled.
 
 ## Provider setup
 

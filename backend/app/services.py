@@ -20,6 +20,8 @@ from .config import (
     FORM_FILL_CITY_FALLBACKS,
     FORM_FILL_STATE,
     FORM_FILL_COUNTRY,
+    FORM_FILL_JOB_TITLE,
+    FORM_FILL_SOURCE,
     FORM_FILL_SERVICES,
     FORM_FILL_SERVICE_TEXT,
     APIFY_ACTOR_ID,
@@ -786,13 +788,36 @@ def qualify_contact_form(url):
 DROPDOWN_PLACEHOLDER_RE = re.compile(
     r"^\s*(select|choose|please|--|pick|none\b|\.\.\.)", re.I
 )
+QUESTION_PLACEHOLDER_RE = re.compile(
+    r"how did you|hear about|find us|know about us|what are you looking|looking for|"
+    r"service needed|job title|your title|your country|your city|your state",
+    re.I,
+)
 PLACE_ALIASES = {
     "pune": ["pune", "poona", "pimpri", "chinchwad"],
     "bangalore": ["bangalore", "bengaluru"],
     "bengaluru": ["bengaluru", "bangalore"],
     "mumbai": ["mumbai", "bombay"],
     "gurgaon": ["gurgaon", "gurugram"],
+    "india": ["india", "bharat"],
+    "maharashtra": ["maharashtra", "mh"],
+    "social media": ["social media", "social", "linkedin", "facebook", "instagram"],
 }
+
+
+def _is_placeholder_choice(text, hint=""):
+    """True when a dropdown/radio still shows the question instead of a real answer."""
+    value = (text or "").strip()
+    if not value:
+        return True
+    if DROPDOWN_PLACEHOLDER_RE.match(value):
+        return True
+    if re.fullmatch(r"country|city|state|province|job title|title|location", value, re.I):
+        return True
+    hint = (hint or "").strip()
+    if hint and value.lower() == hint.lower():
+        return True
+    return bool(QUESTION_PLACEHOLDER_RE.search(value) and len(value) < 90)
 
 
 def _dropdown_kind(context: str) -> str:
@@ -804,9 +829,11 @@ def _dropdown_kind(context: str) -> str:
         return "state"
     if re.search(r"\bcity\b|location|branch|\btown\b", bits):
         return "city"
-    if re.search(r"hear about|find us|know about us|how did you|\bsource\b|referr", bits):
+    if re.search(r"hear about|find us|know about us|how did you|\bsource\b|referr|\bhear\b|heard", bits):
         return "source"
-    if re.search(r"service|offering|product|package|interested|solution|looking for|requirement|\bgoal\b|\bneed\b", bits):
+    if re.search(r"designation|job[\s_-]?title|\brole\b|position|\btitle\b", bits):
+        return "designation"
+    if re.search(r"service|offering|product|package|interested|solution|looking for|\blooking\b|requirement|\bgoal\b|\bneed\b", bits):
         return "service"
     if re.search(r"subject|topic|reason|enquiry type|inquiry type|purpose|department", bits):
         return "subject"
@@ -820,23 +847,45 @@ def _fill_preferences(subject="", city="", state="", country=""):
     city_pref = city or FORM_FILL_CITY
     state_pref = state or FORM_FILL_STATE
     country_pref = country or FORM_FILL_COUNTRY
+    service_pref = FORM_FILL_SERVICE_TEXT or "Connection"
+    source_pref = FORM_FILL_SOURCE or "Social Media"
+    services = [service_pref] + [x for x in FORM_FILL_SERVICES if x.lower() != service_pref.lower()]
     return {
         "city": [city_pref, "Other", "Others"] + FORM_FILL_CITY_FALLBACKS,
         "state": [state_pref, "Other"],
-        "country": [country_pref],
-        "service": FORM_FILL_SERVICES + ["Other", "Others"],
+        "country": [country_pref, "India", "IND"],
+        "service": services + ["Other", "Others"],
         "subject": [subject, "General", "Business", "Partnership", "Enquiry", "Inquiry", "Other"],
-        "source": ["Google", "Search Engine", "Internet", "Online", "Website", "Other"],
+        "source": [source_pref, "Social Media", "Social", "LinkedIn", "Facebook", "Instagram",
+                   "Google", "Search Engine", "Internet", "Online", "Website", "Other"],
+        "designation": [FORM_FILL_JOB_TITLE, "Marketing Agency", "Marketing", "Agency", "Other"],
         "budget": [],
-        "": FORM_FILL_SERVICES,
+        "": services,
     }
+
+
+def _option_matches_prefs(text, prefs=()):
+    lowered = (text or "").strip().lower()
+    if not lowered or _is_placeholder_choice(lowered):
+        return False
+    if isinstance(prefs, str):
+        prefs = [prefs]
+    for pref in prefs or ():
+        pref = (pref or "").strip().lower()
+        if not pref:
+            continue
+        variants = PLACE_ALIASES.get(pref, [pref])
+        for variant in variants:
+            if re.search(rf"(?<![a-z0-9]){re.escape(variant)}(?![a-z0-9])", lowered):
+                return True
+    return False
 
 
 def _pick_option_index(texts, preferences=()):
     """Pick the first option matching a preference (word match, with city aliases),
     otherwise the first non-placeholder option."""
     lowered = [(t or "").strip().lower() for t in texts]
-    usable = [i for i, t in enumerate(lowered) if t and not DROPDOWN_PLACEHOLDER_RE.match(t)]
+    usable = [i for i, t in enumerate(lowered) if t and not _is_placeholder_choice(t)]
     if isinstance(preferences, str):
         preferences = [preferences]
     for pref in preferences:
@@ -865,7 +914,9 @@ def _fill_custom_dropdowns(page, frame, chosen, preferred=None):
         'button[role="combobox"]:visible, '
         '[role="combobox"]:visible, '
         '[aria-haspopup="listbox"]:visible, '
-        '[data-hook="dropdown-base"]:visible'
+        '[data-hook="dropdown-base"]:visible, '
+        '.nice-select:visible, .select2-selection:visible, '
+        '[class*="select__control"]:visible'
     )
     option_selector = (
         '[role="listbox"] [role="option"]:visible, [data-hook="dropdown-content-option"]:visible, '
@@ -898,10 +949,14 @@ def _fill_custom_dropdowns(page, frame, chosen, preferred=None):
             isSubmit: /^(submit|send)$/i.test(text) || /submit|send/i.test(aria),
           };
         }""")
-        if info["isSubmit"]:
+        try:
+            is_native_select = trigger.evaluate("e => e.tagName === 'SELECT' || !!e.closest('select')")
+        except Exception:
+            is_native_select = False
+        if info["isSubmit"] or is_native_select:
             continue
-        empty = not info["selectedChip"] and (
-            (not info["text"]) or bool(DROPDOWN_PLACEHOLDER_RE.match(info["text"]))
+        empty = not info["selectedChip"] and _is_placeholder_choice(
+            info["text"], info["aria"] or info.get("context", "")
         )
         if not empty:
             continue
@@ -928,7 +983,7 @@ def _fill_custom_dropdowns(page, frame, chosen, preferred=None):
             pick = _pick_option_index(texts, prefs)
             if pick is None:
                 # Unknown / unmatched dropdown: select the first visible option.
-                usable = [i for i, t in enumerate(texts) if (t or "").strip() and not DROPDOWN_PLACEHOLDER_RE.match(t or "")]
+                usable = [i for i, t in enumerate(texts) if (t or "").strip() and not _is_placeholder_choice(t or "")]
                 pick = usable[0] if usable else None
             if pick is None:
                 page.keyboard.press("Escape")
@@ -969,7 +1024,11 @@ def _find_submit_control(chosen):
     return None
 
 
-CONSENT_RE = re.compile(r"agree|consent|privacy|terms|accept|authori[sz]e|i confirm|i understand|allow .* contact", re.I)
+CONSENT_RE = re.compile(
+    r"agree|consent|privacy|terms|accept|authori[sz]e|i confirm|i understand|"
+    r"allow .* contact|contacted regarding|respond to my request|be contacted",
+    re.I,
+)
 MARKETING_OPT_IN_RE = re.compile(r"newsletter|subscribe|promotion|offers|marketing (emails|communication)|updates", re.I)
 
 
@@ -991,7 +1050,7 @@ def _sender_values(sender, subject, message, city="", state="", country=""):
         "phone": (sender.get("phone") or "").strip(),
         "company": company,
         "website": website,
-        "designation": (sender.get("designation") or "").strip(),
+        "designation": (sender.get("designation") or "").strip() or FORM_FILL_JOB_TITLE,
         "subject": subject or "Business enquiry",
         "message": message or "",
         "city": city,
@@ -999,6 +1058,7 @@ def _sender_values(sender, subject, message, city="", state="", country=""):
         "country": country,
         "address": ", ".join(x for x in (city, state, country) if x),
         "service": FORM_FILL_SERVICE_TEXT,
+        "source": FORM_FILL_SOURCE,
     }
 
 
@@ -1013,9 +1073,10 @@ def _classify_text(bits, typ, tag):
     if re.search(r"address", bits): return "address"
     if re.search(r"\bzip\b|pin ?code|postal|post code", bits): return "zip"
     if tag == "textarea": return "message"
-    if re.search(r"hear about|find us|how did you|referr", bits): return "source"
-    if re.search(r"designation|job title|\brole\b|position", bits): return "designation"
-    if re.search(r"service|looking for|interested in|requirement", bits): return "service"
+    if re.search(r"hear about|find us|know about us|how did you|\bsource\b|referr|\bhear\b|heard", bits): return "source"
+    if re.search(r"designation|job[\s_-]?title|\brole\b|position|\btitle\b", bits) and not re.search(r"page title|title tag", bits):
+        return "designation"
+    if re.search(r"service|looking for|\blooking\b|interested in|requirement|what are you looking", bits): return "service"
     if re.search(r"subject|topic|reason|purpose", bits): return "subject"
     if re.search(r"budget", bits): return "budget"
     if re.search(r"message|comment|enquiry|inquiry|project|description|details", bits): return "message"
@@ -1122,7 +1183,7 @@ def _fill_form_fields(chosen, values, preferences):
           let prev = block.previousElementSibling;
           for (let n = 0; n < 4 && prev; n++, prev = prev.previousElementSibling) {
             const t = (prev.innerText || '').trim();
-            if (t && t.length < 160 && /service|interest|select|choose|option/i.test(t)) {
+            if (t && t.length < 160 && /service|interest|select|choose|option|hear about|looking for|agree|consent/i.test(t)) {
               groupLabel = t;
               break;
             }
@@ -1130,18 +1191,38 @@ def _fill_form_fields(chosen, values, preferences):
           if (!groupLabel) {
             const heading = block.querySelector('h1,h2,h3,h4,h5,legend,p,label,[class*="label" i]');
             const ht = heading ? (heading.innerText || '').trim() : '';
-            if (ht && ht.length < 160 && /service|interest|select|choose|option/i.test(ht)) groupLabel = ht;
+            if (ht && ht.length < 160 && /service|interest|select|choose|option|hear about|looking for|agree|consent/i.test(ht)) groupLabel = ht;
           }
         }
       }
       const choice = ['checkbox', 'radio'].includes((e.type || '').toLowerCase());
+      const nearbyChoiceText = choice ? [
+        e.nextElementSibling ? e.nextElementSibling.innerText : '',
+        e.previousElementSibling ? e.previousElementSibling.innerText : '',
+        e.parentElement ? e.parentElement.innerText : '',
+      ].join(' ') : '';
+      let nearbyPrompt = '';
+      let prev = e.previousElementSibling;
+      for (let n = 0; n < 3 && prev; n++, prev = prev.previousElementSibling) {
+        if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(prev.tagName)) continue;
+        const t = (prev.innerText || '').trim();
+        if (t && t.length < 140) { nearbyPrompt = t; break; }
+      }
       const ownLabel = labels || e.closest('label')?.innerText || e.getAttribute('aria-label') ||
-        (choice ? (e.nextElementSibling ? e.nextElementSibling.innerText : '') : e.getAttribute('placeholder')) || '';
+        (choice ? nearbyChoiceText : (e.getAttribute('placeholder') || nearbyPrompt)) || '';
+      const ancestorVisible = (() => {
+        let node = e;
+        for (let n = 0; n < 5 && node; n++, node = node.parentElement) {
+          const rs = getComputedStyle(node), rr = node.getBoundingClientRect();
+          if (rs.display !== 'none' && rs.visibility !== 'hidden' && rr.width > 0 && rr.height > 0) return true;
+        }
+        return false;
+      })();
       return {
         i, tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(),
         visible: (s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0) ||
                  // Styled checkboxes/radios are often visually hidden behind a custom label.
-                 (['checkbox', 'radio'].includes((e.type || '').toLowerCase()) && !!e.closest('label, [class*="check" i], [class*="radio" i]')),
+                 (choice && (ancestorVisible || !!e.closest('label, [class*="check" i], [class*="radio" i], [class*="consent" i], [class*="agree" i]'))),
         name: e.name || '', id: e.id || '',
         required: !!e.required || e.getAttribute('aria-required') === 'true' ||
                   /\\*\\s*$/.test((labels || e.getAttribute('placeholder') || '').trim()),
@@ -1152,7 +1233,7 @@ def _fill_form_fields(chosen, values, preferences):
         group: (groupLabel || '').trim().slice(0, 160),
         own: [e.name, e.id, e.getAttribute('placeholder'), e.getAttribute('aria-label'),
               e.getAttribute('autocomplete'), labels].join(' ').toLowerCase(),
-        text: [e.closest('label')?.innerText, groupLabel, e.parentElement?.innerText?.slice(0, 180)].join(' ').toLowerCase(),
+        text: [e.closest('label')?.innerText, groupLabel, nearbyPrompt, e.parentElement?.innerText?.slice(0, 180)].join(' ').toLowerCase(),
       };
     }).filter(m => m.visible)""")
 
@@ -1178,12 +1259,20 @@ def _fill_form_fields(chosen, values, preferences):
             rows = field.locator("option").evaluate_all(
                 "els => els.filter(o => !o.disabled).map(o => ({value: o.value, text: (o.textContent || '').trim(), selected: o.selected}))"
             )
+            option_hint = " ".join(r["text"] for r in rows[:4])
+            if not kind:
+                kind = _classify_text(option_hint.lower(), m["type"], m["tag"])
+            if not topic:
+                topic = kind if kind and kind in preferences else _dropdown_kind(
+                    m["own"] + " " + m["text"] + " " + option_hint
+                )
             current = next((r for r in rows if r["selected"]), None)
-            has_choice = current and current["value"] and not DROPDOWN_PLACEHOLDER_RE.match(current["text"] or "")
-            if has_choice and not (topic in ("city", "service") and current["text"].lower() not in
-                                   [p.lower() for p in preferences.get(topic, [])]):
+            current_text = (current or {}).get("text") or ""
+            prefs_for_topic = preferences.get(topic, []) if topic else []
+            has_choice = bool(current and current.get("value") and not _is_placeholder_choice(current_text, label))
+            if has_choice and (not topic or _option_matches_prefs(current_text, prefs_for_topic)):
                 continue
-            usable = [r for r in rows if r["value"] and not DROPDOWN_PLACEHOLDER_RE.match(r["text"] or "")]
+            usable = [r for r in rows if r["value"] and not _is_placeholder_choice(r["text"] or "", label)]
             if not usable:
                 if m["required"]:
                     missing.append(f"{label} (no selectable option)")
@@ -1262,21 +1351,121 @@ def _fill_form_fields(chosen, values, preferences):
         c = group[0]
         if c["checked"]:
             continue
-        label_text = c["label"] + " " + c["own"]
+        label_text = " ".join([
+            c.get("label") or "", c.get("own") or "", c.get("text") or "", c.get("group") or "",
+        ])
         consent = bool(CONSENT_RE.search(label_text))
         opt_in = bool(MARKETING_OPT_IN_RE.search(label_text))
         # Lone service-like checkboxes (e.g. "SEO") can still be selected when they match prefs.
-        topic = _dropdown_kind(label_text + " " + c.get("group", "") + " " + c.get("text", ""))
+        topic = _dropdown_kind(label_text)
         prefs = preferences.get("service", [])
         service_match = topic == "service" or _checkbox_matches_prefs(c.get("label", ""), prefs)
         if c["required"] or (consent and not opt_in) or service_match:
             try:
-                controls.nth(c["i"]).check(force=True, timeout=5000)
-                filled.append(f"checkbox: {c['label'][:40] or name}")
+                if not _tick_checkbox(controls.nth(c["i"])):
+                    raise RuntimeError("checkbox stayed unchecked")
+                filled.append(f"checkbox: {(c['label'] or label_text)[:40] or name}")
             except Exception:
-                if c["required"]:
-                    missing.append(f"{c['label'][:40] or name} (checkbox)")
+                if c["required"] or consent:
+                    missing.append(f"{(c['label'] or name)[:40]} (checkbox)")
 
+    return filled, missing
+
+
+def _tick_checkbox(locator):
+    """Check a native or custom checkbox, including styled boxes that ignore .check()."""
+    try:
+        kind = locator.evaluate("e => (e.getAttribute('role') || e.type || '').toLowerCase()")
+    except Exception:
+        return False
+    try:
+        if kind == "checkbox" and locator.evaluate("e => e.tagName === 'INPUT'"):
+            locator.check(force=True, timeout=4000)
+        else:
+            locator.click(force=True, timeout=4000)
+    except Exception:
+        try:
+            locator.click(force=True, timeout=4000)
+        except Exception:
+            pass
+    if _checkbox_is_on(locator):
+        return True
+    try:
+        locator.evaluate("""e => {
+          const label = e.closest('label') || (e.id ? document.querySelector('label[for="' + e.id + '"]') : null);
+          const visibleBox = e.parentElement && e.parentElement.querySelector('[class*="check" i], [class*="box" i], span, i');
+          (label || visibleBox || e.parentElement || e).click();
+        }""")
+    except Exception:
+        pass
+    return _checkbox_is_on(locator)
+
+
+def _checkbox_is_on(locator):
+    try:
+        return bool(locator.evaluate("""e => {
+          if ((e.getAttribute('role') || '') === 'checkbox') {
+            return e.getAttribute('aria-checked') === 'true' || e.classList.contains('checked');
+          }
+          return !!e.checked;
+        }"""))
+    except Exception:
+        return False
+
+
+def _check_consent_boxes(frame, chosen):
+    """Tick consent boxes in the form and in the area just below it."""
+    filled, missing = [], []
+    roots = [chosen]
+    try:
+        parent = chosen.locator("xpath=..")
+        if parent.count():
+            roots.append(parent)
+        roots.append(frame.locator("body"))
+    except Exception:
+        pass
+
+    seen = set()
+    for root in roots:
+        boxes = root.locator('input[type="checkbox"], [role="checkbox"]')
+        try:
+            count = boxes.count()
+        except Exception:
+            continue
+        for i in range(count):
+            box = boxes.nth(i)
+            try:
+                info = box.evaluate("""e => {
+                  const labels = Array.from(e.labels || []).map(x => x.innerText || '').join(' ');
+                  const text = [
+                    labels,
+                    e.closest('label') ? e.closest('label').innerText : '',
+                    e.getAttribute('aria-label') || '',
+                    e.nextElementSibling ? e.nextElementSibling.innerText : '',
+                    e.parentElement ? e.parentElement.innerText : '',
+                    e.parentElement && e.parentElement.parentElement ? e.parentElement.parentElement.innerText : '',
+                  ].join(' ').replace(/\\s+/g, ' ').trim();
+                  const key = [e.tagName, e.id, e.name, e.getAttribute('role') || '', text.slice(0, 80)].join('|');
+                  const checked = (e.getAttribute('role') || '') === 'checkbox'
+                    ? e.getAttribute('aria-checked') === 'true'
+                    : !!e.checked;
+                  return { text, key, checked, disabled: !!e.disabled };
+                }""")
+            except Exception:
+                continue
+            if info["key"] in seen or info["disabled"]:
+                continue
+            seen.add(info["key"])
+            text = info["text"] or ""
+            if not CONSENT_RE.search(text) or MARKETING_OPT_IN_RE.search(text):
+                continue
+            if info["checked"]:
+                filled.append(f"checkbox: {text[:40]}")
+                continue
+            if _tick_checkbox(box):
+                filled.append(f"checkbox: {text[:40]}")
+            else:
+                missing.append(f"{text[:40] or 'consent'} (checkbox)")
     return filled, missing
 
 
@@ -1337,7 +1526,9 @@ def _invalid_fields(chosen):
           .filter(e => {
             const s = getComputedStyle(e), r = e.getBoundingClientRect();
             const shown = s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-            return (shown || ['checkbox', 'radio'].includes(e.type)) && !e.disabled && e.willValidate && !e.checkValidity();
+            const choice = ['checkbox', 'radio'].includes(e.type);
+            const nearby = e.closest('label, [class*="check" i], [class*="consent" i], [class*="agree" i]');
+            return (shown || (choice && !!nearby)) && !e.disabled && e.willValidate && !e.checkValidity();
           })
           .map(e => {
             const label = (Array.from(e.labels || []).map(x => x.innerText).join(' ') ||
@@ -1455,6 +1646,9 @@ def submit_contact_form(url, sender, message, subject="Business enquiry", qualif
                 dd_filled, dd_missing = _fill_custom_dropdowns(page, frame, chosen, preferred=preferences)
                 filled += dd_filled
                 missing += dd_missing
+                consent_filled, consent_missing = _check_consent_boxes(frame, chosen)
+                filled += [x for x in consent_filled if x not in filled]
+                missing += [x for x in consent_missing if x not in missing]
 
                 # Let the browser's own validation point out anything still wrong.
                 invalid = _invalid_fields(chosen)

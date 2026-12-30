@@ -390,11 +390,11 @@ tbody tr:hover {
 }
 
 .campaignLeadsPanel table.leadsTable {
-    min-width: 900px;
+    min-width: 1180px;
 }
 
 .campaignLeadsPanel table.leadsTable.withMeta {
-    min-width: 1100px;
+    min-width: 1380px;
 }
 
 .campaignLeadsPanel table.websiteLeadsTable {
@@ -417,6 +417,11 @@ tbody tr:hover {
 .expandableCell.compactCell {
     min-width: 180px;
     max-width: 300px;
+}
+
+.expandableCell.shortCell {
+    min-width: 110px;
+    max-width: 200px;
 }
 
 .leadsTable td.nameCell {
@@ -632,6 +637,17 @@ tbody tr:hover {
     color: #8b9991;
 }
 
+.commenters {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+
+.commenters .readMoreBtn {
+    padding: 0;
+}
+
 .campaignTable {
     min-width: 860px;
 }
@@ -662,7 +678,7 @@ tbody tr:hover {
 
 .rowActions {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
 }
@@ -770,6 +786,15 @@ footer {
     z-index: 10;
     overflow-y: auto;
     overscroll-behavior: contain
+}
+
+.modal.linkedInCampaignModal {
+    width: min(640px, 100%);
+}
+
+.modal.linkedInCampaignModal textarea.profileListField {
+    min-height: 92px;
+    max-height: 180px;
 }
 
 .modal {
@@ -1014,6 +1039,21 @@ a:hover {
     accent-color: #16845c
 }
 
+.modal .followUpField {
+    margin-top: 14px;
+    padding: 12px;
+    border: 1px solid #dcefe2;
+    border-radius: 9px;
+    background: #f7fbf8
+}
+
+.modal .followUpField .muted {
+    display: block;
+    margin-top: 7px;
+    font-weight: 500;
+    line-height: 1.45
+}
+
 .submissionFields {
     border: 1px solid #e4eee7;
     border-radius: 10px;
@@ -1066,6 +1106,54 @@ a:hover {
     padding: 8px;
     border-radius: 7px;
     background: #f5f9f6;
+}
+
+.aiMessageBtn {
+    border: 0;
+    background: #eef7f2;
+    color: #147a54;
+    font: inherit;
+    font-weight: 700;
+    padding: 6px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.aiMessageBtn:hover {
+    background: #e1f0e8;
+}
+
+.modal.aiMessageModal {
+    width: min(640px, 100%);
+}
+
+.aiMessageBody {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+    margin: 0;
+    padding: 14px;
+    border-radius: 10px;
+    background: #f5f9f6;
+}
+
+.formFillDetail {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 200px;
+    max-width: 320px;
+}
+
+.formFillDetail small {
+    display: block;
+    margin-bottom: 4px;
+    color: #6d7c74;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
 }
 
 
@@ -1635,7 +1723,7 @@ a:hover {
 
 /* Action buttons stay on one aligned row; the whole row drops under the title when space is tight. */
 .campaignLeadsPanel .campaignActions {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
 }
 
 .campaignActions .secondary {
@@ -1916,6 +2004,124 @@ tbody tr:hover { background: #f1faf5; }
     background-clip: text;
     color: transparent;
     font-size: 30px;
+}
+
+.campaignOpenRow {
+    cursor: pointer;
+}
+
+.campaignOpenRow:hover td {
+    background: #f4faf7;
+}
+
+.campaignNameBtn {
+    display: block;
+    border: 0;
+    background: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    color: inherit;
+    font: inherit;
+}
+
+.campaignNameBtn:hover b {
+    color: #147a54;
+}
+
+.fancyBtn {
+    border: 0;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    font: 700 11px 'DM Sans';
+    padding: 7px 12px;
+    color: #fff;
+    white-space: nowrap;
+    box-shadow: 0 6px 14px rgba(18, 70, 50, .16);
+    transition: transform .15s, box-shadow .15s, filter .15s;
+}
+
+.fancyBtn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.05);
+    box-shadow: 0 9px 18px rgba(18, 70, 50, .22);
+}
+
+.fancyBtn:disabled {
+    opacity: .55;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.fancyBtn.edit { background: linear-gradient(135deg, #2bb58a, #147a54); }
+.fancyBtn.run { background: linear-gradient(135deg, #1aa174, #0f6b49); }
+.fancyBtn.pause { background: linear-gradient(135deg, #e0a23a, #c4841d); }
+.fancyBtn.retry { background: linear-gradient(135deg, #4f8fe8, #2f6fc4); }
+.fancyBtn.cancel { background: linear-gradient(135deg, #8a97a0, #5d6b73); }
+.fancyBtn.export { background: linear-gradient(135deg, #3f6f8f, #2a536c); }
+.fancyBtn.delete { background: linear-gradient(135deg, #e06a6a, #c24545); }
+
+.rowActions .fancyBtn {
+    padding: 6px 10px;
+}
+
+.mergedStatusCell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+}
+
+.editProfileList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.editProfileRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border: 1px solid #e3ebe6;
+    border-radius: 10px;
+    background: #f8fbf9;
+}
+
+.editProfileRow a {
+    color: #147a54;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.emailPreviewMeta {
+    display: grid;
+    gap: 4px;
+    margin-bottom: 12px;
+}
+
+.emailPreviewMeta p {
+    margin: 0;
+    font-size: 13px;
+}
+
+.emailHistory {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 12px;
+}
+
+.emailHistory small {
+    color: #53635b;
 }
 
 footer { justify-content: center; padding: 14px 3px; }

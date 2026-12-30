@@ -1,9 +1,19 @@
-import { Download, Pause, Play, RefreshCw, Search, Users } from 'lucide-react'
+import { Download, Pause, Pencil, Play, RefreshCw, Search, Trash2, Users } from 'lucide-react'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
 import { campaignProfileLabel as profileLabel, campaignStatus, isDaily, profileSlug, scheduleLabel, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
 
-const ACTIVE = ['pending', 'queued', 'running', 'enriching']
+const ACTIVE = ['pending', 'queued', 'running', 'enriching', 'processing_submissions']
+const FORM_STATUS_OPTIONS = [
+  { value: 'submitted', label: 'Submitted' },
+  { value: 'queued', label: 'Queued' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'skipped', label: 'Skipped' },
+  { value: 'needs_review', label: 'Needs review' },
+  { value: 'no_form', label: 'No form' },
+  { value: 'no_website', label: 'No website' },
+  { value: 'not_requested', label: 'Not requested' },
+]
 
 export default function LinkedInCampaigns({
   campaigns,
@@ -15,19 +25,21 @@ export default function LinkedInCampaigns({
   pageSize,
   onPage,
   search,
-  enrichmentStatus,
+  formStatus,
   profileOptions,
   profiles,
   onProfiles,
   onRefresh,
   onSelect,
   onSearch,
-  onEnrichmentStatus,
+  onFormStatus,
   onRetry,
   onCancel,
   onSchedule,
   onRunNow,
   onExport,
+  onEditProfiles,
+  onDelete,
 }: {
   campaigns: LinkedInCampaign[]
   selectedId: string
@@ -38,31 +50,33 @@ export default function LinkedInCampaigns({
   pageSize: number
   onPage: (value: number) => void
   search: string
-  enrichmentStatus: string
+  formStatus: string
   profileOptions: LinkedInProfileOption[]
   profiles: string[]
   onProfiles: (values: string[]) => void
   onRefresh: () => void
   onSelect: (id: string) => void
   onSearch: (value: string) => void
-  onEnrichmentStatus: (value: string) => void
+  onFormStatus: (value: string) => void
   onRetry: (id: string) => void
   onCancel: (id: string) => void
   onSchedule: (campaign: LinkedInCampaign) => void
   onRunNow: (campaign: LinkedInCampaign) => void
   onExport: (id: string) => void
+  onEditProfiles: (campaign: LinkedInCampaign) => void
+  onDelete: (campaign: LinkedInCampaign) => void
 }) {
-  const filtersActive = Boolean(search || enrichmentStatus || profiles.length)
+  const filtersActive = Boolean(search || formStatus || profiles.length)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <div className="campaignWorkspace">
     <section className="panel campaignListPanel">
-      <div className="panelHead"><div><h2>All campaigns</h2><p>Select a campaign to view its leads.</p></div><button className="secondary" onClick={onRefresh}><RefreshCw size={15} /> Refresh</button></div>
+      <div className="panelHead"><div><h2>All campaigns</h2><p>Select a campaign to open it.</p></div><button className="fancyBtn export" onClick={onRefresh}><RefreshCw size={15} /> Refresh</button></div>
       {campaigns.length === 0 ? <div className="empty"><h3>No campaigns yet</h3><p>Create a LinkedIn campaign first.</p></div> : <div className="campaignItems">{campaigns.map(campaign => (
         <button type="button" key={campaign.id} onClick={() => onSelect(campaign.id)} className={`campaignItem ${selectedId === campaign.id ? 'selected' : ''}`}>
           <span className="campaignItemTop"><b>{campaign.name}</b><span className={`pill ${campaignStatus(campaign)}`}>{campaignStatus(campaign)}</span></span>
           <small>{profileLabel(campaign)}</small>
           {isDaily(campaign) && <small>{scheduleLabel(campaign)}</small>}
-          <span className="campaignItemBottom"><span>{campaign.total_comments || 0} leads</span><span>View leads →</span></span>
+          <span className="campaignItemBottom"><span>{campaign.total_comments || 0} leads</span><span>Open campaign →</span></span>
           {campaign.error && <small className="errorText">{campaign.error}</small>}
         </button>
       ))}</div>}
@@ -74,14 +88,16 @@ export default function LinkedInCampaigns({
           <p>{selectedCampaign ? `${profileLabel(selectedCampaign)} · ${total} leads` : 'Choose a campaign from the left to view its leads.'}</p>
         </div>
         {selectedCampaign && <div className="campaignActions">
-          {selectedCampaign.status === 'failed' && <button className="secondary" onClick={() => onRetry(selectedCampaign.id)}>Retry</button>}
-          {ACTIVE.includes(selectedCampaign.status) && <button className="secondary" onClick={() => onCancel(selectedCampaign.id)}>Cancel</button>}
+          {selectedCampaign.status === 'failed' && <button className="fancyBtn retry" onClick={() => onRetry(selectedCampaign.id)}>Retry</button>}
+          {ACTIVE.includes(selectedCampaign.status) && <button className="fancyBtn cancel" onClick={() => onCancel(selectedCampaign.id)}>Cancel</button>}
           {isDaily(selectedCampaign) && !ACTIVE.includes(selectedCampaign.status) && selectedCampaign.status !== 'failed' &&
-            <button className="secondary" onClick={() => onRunNow(selectedCampaign)}><Play size={15} /> Run now</button>}
-          {isDaily(selectedCampaign) && <button className="secondary" onClick={() => onSchedule(selectedCampaign)}>
+            <button className="fancyBtn run" onClick={() => onRunNow(selectedCampaign)}><Play size={15} /> Run now</button>}
+          {isDaily(selectedCampaign) && <button className="fancyBtn pause" onClick={() => onSchedule(selectedCampaign)}>
             {selectedCampaign.schedule_enabled ? <><Pause size={15} /> Pause</> : <><Play size={15} /> Resume</>}
           </button>}
-          <button className="secondary" onClick={() => onExport(selectedCampaign.id)}><Download size={15} /> Export Excel</button>
+          {isDaily(selectedCampaign) && <button className="fancyBtn edit" onClick={() => onEditProfiles(selectedCampaign)}><Pencil size={15} /> Edit profiles</button>}
+          <button className="fancyBtn export" onClick={() => onExport(selectedCampaign.id)}><Download size={15} /> Export Excel</button>
+          <button className="fancyBtn delete" onClick={() => onDelete(selectedCampaign)}><Trash2 size={15} /> Delete</button>
         </div>}
       </div>
       {selectedCampaign && isDaily(selectedCampaign) && <details className="campaignProfiles" key={selectedCampaign.id}>
@@ -100,23 +116,20 @@ export default function LinkedInCampaigns({
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" aria-label="Lead search" />
         </label>
         <ProfileFilter key={selectedCampaign.id} options={profileOptions} selected={profiles} onChange={onProfiles} />
-        <label className="inlineField">Enrichment
-          <select value={enrichmentStatus} onChange={e => onEnrichmentStatus(e.target.value)}>
+        <label className="inlineField">Form fill
+          <select value={formStatus} onChange={e => onFormStatus(e.target.value)}>
             <option value="">All</option>
-            <option value="enriched">Enriched</option>
-            <option value="not_found">Not found</option>
-            <option value="pending">Pending</option>
-            <option value="skipped">Skipped</option>
+            {FORM_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onEnrichmentStatus(''); onProfiles([]) }}>Clear</button>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onFormStatus(''); onProfiles([]) }}>Clear</button>
         <small className="filterCount">{leads.length} of {total}</small>
       </div>}
       {selectedCampaign
         ? (leads.length === 0 && !filtersActive && selectedCampaign.status === 'scheduled'
           ? <div className="empty compact"><h3>Waiting for the first run</h3><p>{selectedCampaign.schedule_enabled ? `${scheduleLabel(selectedCampaign)}. Leads will appear here after that run.` : 'Resume the schedule or use Run now to collect leads.'}</p></div>
           : leads.length === 0 && filtersActive
-          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different name, post content, profile, or enrichment status.</p></div>
+          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different name, post content, profile, or form-fill status.</p></div>
           : <LinkedInLeadsTable leads={leads} />)
         : <div className="empty compact"><Users size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
       {selectedCampaign && pages > 1 && <div className="paginationBar">

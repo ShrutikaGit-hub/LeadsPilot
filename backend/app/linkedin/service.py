@@ -16,14 +16,18 @@ from ..providers.linkedin_apify import (
     start_actor_run,
     wait_for_run,
 )
+from .dedupe import add_commenter, dedupe_campaign, find_post_lead, lead_post_key, refresh_campaign_stats, visible
+from .contact_lookup import fill_and_save_missing_contacts
 from .enrichment import enrich_authors
 from .normalize import empty_enrichment, normalize_batch_record, normalize_comment_record
+from .email_outreach import EMAIL_FIELDS, start_email_outreach
+from .outreach import FORM_FILL_FIELDS, skip_remaining_form_fills, start_form_filling
 from .scheduler import DAILY
 from .urls import profile_slug
 
 logger = logging.getLogger("leadpilot.linkedin")
 
-ACTIVE_STATUSES = ("queued", "running", "enriching")
+ACTIVE_STATUSES = ("queued", "running", "enriching", "processing_submissions")
 TERMINAL_CAMPAIGN = ("completed", "failed", "cancelled")
 
 
@@ -45,17 +49,7 @@ def _set_campaign(campaign_id: str, **fields):
     linkedin_campaigns.update_one({"_id": campaign_id}, {"$set": fields})
 
 
-def _refresh_stats(campaign_id: str):
-    total = linkedin_leads.count_documents({"campaign_id": campaign_id})
-    authors = linkedin_leads.distinct("lead.linkedin_url", {"campaign_id": campaign_id, "lead.linkedin_url": {"$nin": [None, ""]}})
-    enriched = linkedin_leads.count_documents({"campaign_id": campaign_id, "enrichment.status": "enriched"})
-    _set_campaign(
-        campaign_id,
-        total_comments=total,
-        total_unique_authors=len([a for a in authors if a]),
-        enriched_count=enriched,
-    )
-    return total, len([a for a in authors if a]), enriched
+_refresh_stats = refresh_campaign_stats
 
 
 def _save_lead(campaign: dict, record: dict) -> bool:
@@ -64,6 +58,7 @@ def _save_lead(campaign: dict, record: dict) -> bool:
         "campaign_id": campaign["_id"],
         "user_id": campaign["user_id"],
         "dedupe_key": record["dedupe_key"],
+        "post_key": lead_post_key(record),
         "target_profile": record["target_profile"],
         "comment": record["comment"],
         "post": record["post"],
@@ -83,12 +78,23 @@ def _save_lead(campaign: dict, record: dict) -> bool:
         if (existing.get("enrichment") or {}).get("status") == "enriched":
             doc["enrichment"] = existing["enrichment"]
             doc["lead"] = {**(existing.get("lead") or {}), **{k: v for k, v in doc["lead"].items() if v}}
+        if existing.get("submission_state") == "done" or existing.get("form_submit_status") not in (None, "", "not_requested", "queued"):
+            for key in (*FORM_FILL_FIELDS, *EMAIL_FIELDS):
+                if key in existing:
+                    doc[key] = existing[key]
         linkedin_leads.update_one({"_id": existing["_id"]}, {"$set": doc})
         return False
     doc["_id"] = str(uuid.uuid4())
     doc["created_at"] = now
+    primary = find_post_lead(campaign["_id"], doc["post_key"])
+    if primary:
+        doc["duplicate_of"] = primary["_id"]
+        doc["enrichment"] = empty_enrichment()
     try:
         linkedin_leads.insert_one(doc)
+        if primary:
+            add_commenter(primary, doc["target_profile"])
+            return False
         return True
     except DuplicateKeyError:
         linkedin_leads.update_one(
@@ -103,6 +109,8 @@ def process_linkedin_campaign(campaign_id: str):
     if not campaign:
         logger.error("LinkedIn campaign %s was not found", campaign_id)
         return
+    if linkedin_leads.find_one({"campaign_id": campaign_id, "post_key": {"$exists": False}}, {"_id": 1}):
+        dedupe_campaign(campaign_id)
     if campaign.get("schedule") == DAILY:
         _process_daily_campaign(campaign)
         return
@@ -182,7 +190,7 @@ def process_linkedin_campaign(campaign_id: str):
         campaign = _campaign(campaign_id) or campaign
         if campaign.get("enrich_contacts"):
             _set_campaign(campaign_id, status="enriching")
-            leads = list(linkedin_leads.find({"campaign_id": campaign_id}))
+            leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
             pending = [lead for lead in leads if (lead.get("enrichment") or {}).get("status") != "enriched"]
             if pending:
                 enrich_authors(pending, should_cancel=lambda: _cancelled(campaign_id))
@@ -195,19 +203,38 @@ def process_linkedin_campaign(campaign_id: str):
                             "updated_at": _now(),
                         }},
                     )
+            leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
+            fill_and_save_missing_contacts(leads, should_cancel=lambda: _cancelled(campaign_id))
             if _cancelled(campaign_id):
                 _set_campaign(campaign_id, status="cancelled")
                 return
             _refresh_stats(campaign_id)
 
+        elif not _cancelled(campaign_id):
+            leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
+            if leads:
+                _set_campaign(campaign_id, status="enriching")
+                fill_and_save_missing_contacts(leads, should_cancel=lambda: _cancelled(campaign_id))
+                if _cancelled(campaign_id):
+                    _set_campaign(campaign_id, status="cancelled")
+                    return
+                _refresh_stats(campaign_id)
+
+        if start_form_filling(campaign_id):
+            logger.info("LinkedIn campaign %s started contact-form filling", campaign_id)
+            return
+        if start_email_outreach(campaign_id):
+            logger.info("LinkedIn campaign %s started email outreach", campaign_id)
         _set_campaign(campaign_id, status="completed", completed_at=_now(), error="")
         logger.info("LinkedIn campaign %s completed", campaign_id)
     except ActorCancelled:
+        skip_remaining_form_fills(campaign_id, "Campaign was cancelled before this form was filled.")
         _set_campaign(campaign_id, status="cancelled", error="")
         logger.info("LinkedIn campaign %s cancelled", campaign_id)
     except Exception as exc:
         logger.exception("LinkedIn campaign %s failed", campaign_id)
         if _cancelled(campaign_id):
+            skip_remaining_form_fills(campaign_id, "Campaign was cancelled before this form was filled.")
             _set_campaign(campaign_id, status="cancelled")
             return
         _set_campaign(campaign_id, status="failed", error=str(exc)[:500])
@@ -225,7 +252,7 @@ def _parse_time(value):
 
 def _enrich_daily_leads(campaign_id: str):
     """Enrich only leads that are still pending, reusing authors already enriched."""
-    pending = list(linkedin_leads.find({"campaign_id": campaign_id, "enrichment.status": "pending"}))
+    pending = list(linkedin_leads.find(visible({"campaign_id": campaign_id, "enrichment.status": "pending"})))
     if not pending:
         return
     authors = list({(lead.get("lead") or {}).get("linkedin_url") for lead in pending} - {None, ""})
@@ -336,12 +363,26 @@ def _process_daily_campaign(campaign: dict):
             _refresh_stats(campaign_id)
         if _cancelled(campaign_id):
             raise ActorCancelled("LinkedIn campaign was cancelled.")
+        leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
+        if leads:
+            _set_campaign(campaign_id, status="enriching")
+            fill_and_save_missing_contacts(leads, should_cancel=lambda: _cancelled(campaign_id))
+            _refresh_stats(campaign_id)
+        if _cancelled(campaign_id):
+            raise ActorCancelled("LinkedIn campaign was cancelled.")
+        if start_form_filling(campaign_id):
+            logger.info("Daily LinkedIn campaign %s started contact-form filling", campaign_id)
+            return
+        if start_email_outreach(campaign_id):
+            logger.info("Daily LinkedIn campaign %s started email outreach", campaign_id)
         _set_campaign(campaign_id, status="completed", completed_at=_now(), error="")
     except ActorCancelled:
+        skip_remaining_form_fills(campaign_id, "Campaign was cancelled before this form was filled.")
         _set_campaign(campaign_id, status="cancelled", error="")
     except Exception as exc:
         logger.exception("Daily LinkedIn campaign %s failed", campaign_id)
         if _cancelled(campaign_id):
+            skip_remaining_form_fills(campaign_id, "Campaign was cancelled before this form was filled.")
             _set_campaign(campaign_id, status="cancelled", error="")
             return
         _set_campaign(campaign_id, status="failed", error=str(exc)[:500])

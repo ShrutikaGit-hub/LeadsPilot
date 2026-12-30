@@ -14,6 +14,8 @@ celery_app.conf.update(
         "app.tasks.run_campaign_task": {"queue": "discovery"},
         "app.tasks.run_direct_campaign_task": {"queue": "discovery"},
         "app.tasks.submit_lead_task": {"queue": "browser"},
+        "app.tasks.submit_linkedin_lead_task": {"queue": "browser"},
+        "app.tasks.email_linkedin_lead_task": {"queue": "discovery"},
         "app.tasks.run_linkedin_campaign_task": {"queue": "discovery"},
     },
     task_serializer="json",

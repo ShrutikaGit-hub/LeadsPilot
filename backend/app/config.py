@@ -51,14 +51,16 @@ FORM_FILL_CITY_FALLBACKS = [
 ]
 FORM_FILL_STATE = os.getenv("FORM_FILL_STATE", "Maharashtra")
 FORM_FILL_COUNTRY = os.getenv("FORM_FILL_COUNTRY", "India")
+FORM_FILL_JOB_TITLE = os.getenv("FORM_FILL_JOB_TITLE", "Marketing Agency")
+FORM_FILL_SOURCE = os.getenv("FORM_FILL_SOURCE", "Social Media")
 FORM_FILL_SERVICES = [
     x.strip() for x in os.getenv(
         "FORM_FILL_SERVICES",
-        "SEO,Social Media Marketing,PPC,Content Marketing,Website Design,"
+        "Connection,SEO,Social Media Marketing,PPC,Content Marketing,Website Design,"
         "Digital Marketing,Search Engine Optimization,Online Marketing,Internet Marketing,Marketing",
     ).split(",") if x.strip()
 ]
-FORM_FILL_SERVICE_TEXT = os.getenv("FORM_FILL_SERVICE_TEXT", "Digital Marketing / SEO")
+FORM_FILL_SERVICE_TEXT = os.getenv("FORM_FILL_SERVICE_TEXT", "Connection")
 
 APIFY_POLL_INTERVAL_SECONDS = int(os.getenv("APIFY_POLL_INTERVAL_SECONDS", "10"))
 APIFY_MAX_WAIT_SECONDS = int(os.getenv("APIFY_MAX_WAIT_SECONDS", "1800"))
@@ -114,9 +116,10 @@ LINKEDIN_ENRICHMENT_ACTOR_ID = _env_str(
     "LINKEDIN_ENRICHMENT_ACTOR_ID", "harvestapi~linkedin-profile-scraper"
 )
 LINKEDIN_COMPANY_ACTOR_ID = _env_str("LINKEDIN_COMPANY_ACTOR_ID", "harvestapi~linkedin-company")
+LINKEDIN_LEADS_SCRAPER_ACTOR_ID = _env_str("LINKEDIN_LEADS_SCRAPER_ACTOR_ID", "peakydev/leads-scraper")
 LINKEDIN_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_MAX_COMMENTS", "1000")))
 LINKEDIN_DEFAULT_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_DEFAULT_MAX_COMMENTS", "20")))
 LINKEDIN_TASK_TIME_LIMIT_SECONDS = int(os.getenv("LINKEDIN_TASK_TIME_LIMIT_SECONDS", "3600"))
 LINKEDIN_MAX_PROFILES = min(500, max(1, int(os.getenv("LINKEDIN_MAX_PROFILES", "100"))))
-LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR", "11"))))
+LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR", "9"))))
 LINKEDIN_SCHEDULE_TIMEZONE = _env_str("LINKEDIN_SCHEDULE_TIMEZONE", "Asia/Kolkata")

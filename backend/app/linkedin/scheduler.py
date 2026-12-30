@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pymongo import ReturnDocument
 
 from ..config import LINKEDIN_DAILY_RUN_HOUR, LINKEDIN_SCHEDULE_TIMEZONE
-from ..db import linkedin_campaigns
+from ..db import linkedin_campaigns, linkedin_leads
+from .dedupe import dedupe_existing_posts
 
 logger = logging.getLogger("leadpilot.linkedin.scheduler")
 
@@ -107,6 +108,52 @@ def dispatch_due_campaigns(now: datetime = None) -> int:
     return started
 
 
+def dispatch_due_emails(now: datetime = None) -> int:
+    """Queue follow-up emails whose campaign wait interval is due."""
+    from ..tasks import email_linkedin_lead_task
+
+    now = now or datetime.now(timezone.utc)
+    due = list(linkedin_leads.find(
+        {
+            "email_sequence_active": True,
+            "email_status": "sent",
+            "next_email_at": {"$lte": now},
+        },
+        {"campaign_id": 1, "next_email_at": 1},
+    ).limit(50))
+    started = 0
+    for lead in due:
+        claimed = linkedin_leads.find_one_and_update(
+            {
+                "_id": lead["_id"],
+                "email_sequence_active": True,
+                "email_status": "sent",
+                "next_email_at": lead.get("next_email_at"),
+            },
+            {"$set": {"email_status": "queued", "updated_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not claimed:
+            continue
+        campaign_id = str(claimed.get("campaign_id") or "")
+        try:
+            email_linkedin_lead_task.apply_async(
+                args=[str(claimed["_id"]), campaign_id], queue="discovery",
+            )
+            started += 1
+            logger.info("Queued LinkedIn follow-up email for lead %s", claimed["_id"])
+        except Exception:
+            logger.exception("Could not queue LinkedIn follow-up email for lead %s", claimed["_id"])
+            linkedin_leads.update_one({"_id": claimed["_id"]}, {"$set": {
+                "email_status": "failed",
+                "email_sequence_active": False,
+                "next_email_at": None,
+                "email_error": "Could not queue the follow-up email.",
+                "updated_at": datetime.now(timezone.utc),
+            }})
+    return started
+
+
 def sync_schedule_hour(now: datetime = None) -> int:
     """Move existing daily campaigns to the currently configured run hour."""
     now = now or datetime.now(timezone.utc)
@@ -135,11 +182,19 @@ def _loop():
         sync_schedule_hour()
     except Exception:
         logger.exception("Could not update LinkedIn daily run hour")
+    try:
+        dedupe_existing_posts()
+    except Exception:
+        logger.exception("Could not remove duplicate LinkedIn posts")
     while not _stop.is_set():
         try:
             dispatch_due_campaigns()
         except Exception:
             logger.exception("LinkedIn daily scheduler check failed")
+        try:
+            dispatch_due_emails()
+        except Exception:
+            logger.exception("LinkedIn email follow-up check failed")
         _stop.wait(CHECK_INTERVAL_SECONDS)
 
 
