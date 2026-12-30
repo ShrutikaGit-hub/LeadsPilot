@@ -11,7 +11,7 @@ export default function LinkedInDashboard({
   onRetry,
   onCancel,
   onSchedule,
-  onEditProfiles,
+  onEditCampaign,
   onRunNow,
   onExport,
   onDelete,
@@ -23,7 +23,7 @@ export default function LinkedInDashboard({
   onRetry: (id: string) => void
   onCancel: (id: string) => void
   onSchedule: (campaign: LinkedInCampaign) => void
-  onEditProfiles: (campaign: LinkedInCampaign) => void
+  onEditCampaign: (campaign: LinkedInCampaign) => void
   onRunNow: (campaign: LinkedInCampaign) => void
   onExport: (id: string) => void
   onDelete: (campaign: LinkedInCampaign) => void
@@ -41,7 +41,7 @@ export default function LinkedInDashboard({
         onRetry={onRetry}
         onCancel={onCancel}
         onSchedule={onSchedule}
-        onEditProfiles={onEditProfiles}
+        onEditCampaign={onEditCampaign}
         onRunNow={onRunNow}
         onExport={onExport}
         onDelete={onDelete}

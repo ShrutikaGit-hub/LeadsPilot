@@ -59,6 +59,44 @@ def fresh_run_fields(now: datetime) -> dict:
     }
 
 
+def with_pending_settings(campaign: dict) -> dict:
+    """Return the campaign as it will be once its saved edits are applied."""
+    pending = campaign.get("pending_settings") or {}
+    merged = {k: v for k, v in campaign.items() if k != "pending_settings"}
+    return {**merged, **pending}
+
+
+def keep_started_sequences(campaign: dict, new_days):
+    """Pin the old follow-up sequence on leads that are already part-way through it."""
+    from .email_outreach import campaign_follow_up_days
+
+    previous = campaign_follow_up_days(campaign)
+    if new_days is None or previous == list(new_days):
+        return
+    linkedin_leads.update_many(
+        {
+            "campaign_id": str(campaign["_id"]),
+            "email_sequence_active": True,
+            "email_follow_up_days": {"$exists": False},
+        },
+        {"$set": {"email_follow_up_days": previous}},
+    )
+
+
+def apply_pending_settings(campaign_id):
+    """Apply edits saved on the campaign. Called when a run starts."""
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    pending = campaign.get("pending_settings")
+    if not pending:
+        return
+    keep_started_sequences(campaign, pending.get("email_follow_up_days"))
+    # Matching on the pending value leaves a newer edit in place for the next run.
+    linkedin_campaigns.update_one(
+        {"_id": campaign_id, "pending_settings": pending},
+        {"$set": pending, "$unset": {"pending_settings": ""}},
+    )
+
+
 def _enqueue(campaign_id: str):
     from ..tasks import run_linkedin_campaign_task
 
@@ -95,6 +133,7 @@ def dispatch_due_campaigns(now: datetime = None) -> int:
             continue
         campaign_id = str(claimed["_id"])
         try:
+            apply_pending_settings(claimed["_id"])
             _enqueue(campaign_id)
             started += 1
             logger.info("Queued daily LinkedIn campaign %s", campaign_id)

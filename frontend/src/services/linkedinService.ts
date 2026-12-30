@@ -33,6 +33,7 @@ export type LinkedInCampaign = {
   message_subject?: string
   message_template?: string
   ai_prompt?: string
+  pending_changes?: boolean
   submission_total?: number
   submission_completed?: number
   status: string
@@ -44,8 +45,11 @@ export type LinkedInCampaign = {
   error?: string
 }
 
+export type LeadRelevance = 'relevant' | 'not_relevant' | ''
+
 export type LinkedInLead = {
   id: string
+  relevance?: LeadRelevance
   campaign_id: string
   campaign_name?: string
   daily_campaign?: boolean
@@ -140,11 +144,7 @@ export type LinkedInProfileOption = {
   leads: number
 }
 
-export type LinkedInCampaignPayload = {
-  name: string
-  target_profile_urls: string[]
-  timezone: string
-  enrich_contacts: boolean
+export type LinkedInOutreachPayload = {
   form_fill_enabled: boolean
   authorized_outreach: boolean
   email_fallback_enabled: boolean
@@ -159,6 +159,14 @@ export type LinkedInCampaignPayload = {
   message_template: string
   ai_prompt: string
 }
+
+export type LinkedInCampaignEditPayload = LinkedInOutreachPayload & {
+  name: string
+  target_profile_urls: string[]
+  enrich_contacts: boolean
+}
+
+export type LinkedInCampaignPayload = LinkedInCampaignEditPayload & { timezone: string }
 
 export function profileSlug(url?: string | null) {
   return (url || '').replace(/\/+$/, '').split('/').pop() || ''
@@ -186,11 +194,12 @@ export function campaignStatus(campaign: LinkedInCampaign) {
 
 export function scheduleLabel(campaign: LinkedInCampaign) {
   if (!isDaily(campaign)) return ''
-  if (!campaign.schedule_enabled) return 'Daily schedule paused'
+  const edits = campaign.pending_changes ? ' · Edits apply next run' : ''
+  if (!campaign.schedule_enabled) return `Daily schedule paused${edits}`
   const daily = `Daily at ${formatHour(campaign.schedule_hour)}`
-  if (!campaign.next_run_at) return daily
+  if (!campaign.next_run_at) return `${daily}${edits}`
   const next = new Date(campaign.next_run_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-  return `${daily} · Next ${next}`
+  return `${daily} · Next ${next}${edits}`
 }
 
 export function formFillStatusLabel(status?: string | null) {
@@ -301,33 +310,13 @@ export const linkedinService = {
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/start`, { method: 'POST' }),
   profiles: (token: string, campaignId = '') =>
     request<LinkedInProfileOption[]>(token, `/linkedin/profiles${campaignId ? `?campaign_id=${encodeURIComponent(campaignId)}` : ''}`),
-  addProfiles: (token: string, id: string, urls: string[]) =>
-    request<{ id: string; added: number; message: string }>(token, `/linkedin/campaigns/${id}/profiles`, {
-      method: 'POST',
-      body: JSON.stringify({ target_profile_urls: urls }),
-    }),
-  updateProfiles: (token: string, id: string, urls: string[]) =>
-    request<{ id: string; added: number; removed: number; message: string }>(token, `/linkedin/campaigns/${id}/profiles`, {
-      method: 'PUT',
-      body: JSON.stringify({ target_profile_urls: urls }),
-    }),
+  editCampaign: (token: string, id: string, payload: LinkedInCampaignEditPayload) =>
+    request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  setRelevance: (token: string, leadId: string, relevance: LeadRelevance) =>
+    request<{ id: string; relevance: LeadRelevance }>(token, `/linkedin/leads/${leadId}/relevance`, { method: 'PATCH', body: JSON.stringify({ relevance }) }),
   deleteCampaign: (token: string, id: string) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}`, { method: 'DELETE' }),
-  setSchedule: (token: string, id: string, enabled: boolean, outreach?: {
-    form_fill_enabled: boolean
-    authorized_outreach: boolean
-    email_fallback_enabled: boolean
-    authorized_email_outreach: boolean
-    email_follow_up_days?: number[]
-    sender_name?: string
-    sender_email?: string
-    sender_phone?: string
-    sender_company?: string
-    sender_website?: string
-    message_subject?: string
-    message_template?: string
-    ai_prompt?: string
-  }) =>
+  setSchedule: (token: string, id: string, enabled: boolean, outreach?: LinkedInOutreachPayload) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/schedule`, {
       method: 'POST',
       body: JSON.stringify({ enabled, ...(outreach || {}) }),

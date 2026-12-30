@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import AddProfilesForm from '../../components/linkedin/AddProfilesForm'
+import EditCampaignForm from '../../components/linkedin/EditCampaignForm'
 import LinkedInCampaignForm from '../../components/linkedin/LinkedInCampaignForm'
-import ResumeCampaignForm, { type ResumeCampaignPayload } from '../../components/linkedin/ResumeCampaignForm'
-import { formatHour, isDaily, linkedinService, type LinkedInCampaign, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInProfileOption, type LinkedInStats } from '../../services/linkedinService'
+import ResumeCampaignForm from '../../components/linkedin/ResumeCampaignForm'
+import { formatHour, isDaily, linkedinService, type LeadRelevance, type LinkedInCampaign, type LinkedInCampaignEditPayload, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInOutreachPayload, type LinkedInProfileOption, type LinkedInStats } from '../../services/linkedinService'
 import LinkedInCampaigns from './LinkedInCampaigns'
 import LinkedInDashboard from './LinkedInDashboard'
 import LinkedInLeads from './LinkedInLeads'
@@ -35,10 +35,11 @@ export default function LinkedInWorkspace({
   const [campaignPage, setCampaignPage] = useState(1)
   const [campaignSearch, setCampaignSearch] = useState('')
   const [campaignFormStatus, setCampaignFormStatus] = useState('')
+  const [campaignRelevance, setCampaignRelevance] = useState('')
   const [campaignProfiles, setCampaignProfiles] = useState<string[]>([])
   const [allProfiles, setAllProfiles] = useState<string[]>([])
   const [profileOptions, setProfileOptions] = useState<LinkedInProfileOption[]>([])
-  const [editingProfilesId, setEditingProfilesId] = useState('')
+  const [editingCampaignId, setEditingCampaignId] = useState('')
   const [resumingCampaignId, setResumingCampaignId] = useState('')
   const [allLeads, setAllLeads] = useState<LinkedInLead[]>([])
   const [allTotal, setAllTotal] = useState(0)
@@ -46,6 +47,7 @@ export default function LinkedInWorkspace({
   const [search, setSearch] = useState('')
   const [campaignFilter, setCampaignFilter] = useState('')
   const [formStatus, setFormStatus] = useState('')
+  const [relevance, setRelevance] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [creating, setCreating] = useState(false)
@@ -85,6 +87,7 @@ export default function LinkedInWorkspace({
     })
     if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
     if (campaignFormStatus) params.set('form_submit_status', campaignFormStatus)
+    if (campaignRelevance) params.set('relevance', campaignRelevance)
     if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
     try {
       const data = await linkedinService.results(token, campaignId, params)
@@ -106,6 +109,7 @@ export default function LinkedInWorkspace({
     if (campaignFilter) params.set('campaign_id', campaignFilter)
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (formStatus) params.set('form_submit_status', formStatus)
+    if (relevance) params.set('relevance', relevance)
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
     try {
@@ -126,11 +130,11 @@ export default function LinkedInWorkspace({
       return
     }
     if (selectedId) loadCampaignLeads(selectedId)
-  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignFormStatus, campaignProfiles])
+  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignProfiles])
 
   useEffect(() => {
     if (tab === 'linkedin-leads') loadAllLeads(page)
-  }, [tab, page, search, campaignFilter, allProfiles, formStatus, fromDate, toDate])
+  }, [tab, page, search, campaignFilter, allProfiles, formStatus, relevance, fromDate, toDate])
 
   useEffect(() => { setProfileOptions([]) }, [campaignsTab, tab, selectedId, campaignFilter])
 
@@ -154,13 +158,14 @@ export default function LinkedInWorkspace({
       if (tab === 'linkedin-leads') loadAllLeads(page)
     }, active ? 8000 : 60000)
     return () => window.clearInterval(timer)
-  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignProfiles, search, campaignFilter, allProfiles, formStatus, fromDate, toDate])
+  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignProfiles, search, campaignFilter, allProfiles, formStatus, relevance, fromDate, toDate])
 
   function selectCampaign(id: string) {
     setSelectedId(id)
     setCampaignPage(1)
     setCampaignSearch('')
     setCampaignFormStatus('')
+    setCampaignRelevance('')
     setCampaignProfiles([])
   }
 
@@ -221,16 +226,30 @@ export default function LinkedInWorkspace({
     }
   }
 
-  async function resumeCampaign(campaign: LinkedInCampaign, payload: ResumeCampaignPayload) {
+  async function resumeCampaign(campaign: LinkedInCampaign, payload: LinkedInOutreachPayload) {
     const data = await linkedinService.setSchedule(token, campaign.id, true, payload)
     setNotice(data.message)
     await loadOverview()
   }
 
-  async function updateProfiles(id: string, urls: string[]) {
-    const data = await linkedinService.updateProfiles(token, id, urls)
+  async function editCampaign(id: string, payload: LinkedInCampaignEditPayload) {
+    const data = await linkedinService.editCampaign(token, id, payload)
     setNotice(data.message)
     await loadOverview()
+  }
+
+  async function markLead(lead: LinkedInLead, value: LeadRelevance) {
+    try {
+      await linkedinService.setRelevance(token, lead.id, value)
+      const apply = (items: LinkedInLead[]) => items.map(item => item.id === lead.id ? { ...item, relevance: value } : item)
+      setCampaignLeads(apply)
+      setAllLeads(apply)
+      // With a relevance filter on, the lead may no longer belong in the list.
+      if (campaignsTab && campaignRelevance) await loadCampaignLeads(selectedId)
+      if (tab === 'linkedin-leads' && relevance) await loadAllLeads(page)
+    } catch (err: any) {
+      onError(err.message || 'Could not mark this lead')
+    }
   }
 
   async function deleteCampaign(campaign: LinkedInCampaign) {
@@ -264,12 +283,26 @@ export default function LinkedInWorkspace({
     }
   }
 
+  async function exportSelectedCampaign(id: string) {
+    const params = new URLSearchParams({ campaign_id: id })
+    if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
+    if (campaignFormStatus) params.set('form_submit_status', campaignFormStatus)
+    if (campaignRelevance) params.set('relevance', campaignRelevance)
+    if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
+    try {
+      await linkedinService.exportLeads(token, params, 'linkedin-campaign-leads.xlsx')
+    } catch (err: any) {
+      onError(err.message || 'Excel export failed')
+    }
+  }
+
   async function exportLeads() {
     const params = new URLSearchParams()
     if (search.trim()) params.set('q', search.trim())
     if (campaignFilter) params.set('campaign_id', campaignFilter)
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (formStatus) params.set('form_submit_status', formStatus)
+    if (relevance) params.set('relevance', relevance)
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
     try {
@@ -280,7 +313,7 @@ export default function LinkedInWorkspace({
   }
 
   const selectedCampaign = campaigns.find(c => c.id === selectedId) || null
-  const editingProfilesCampaign = campaigns.find(c => c.id === editingProfilesId) || null
+  const editingCampaign = campaigns.find(c => c.id === editingCampaignId) || null
   const resumingCampaign = campaigns.find(c => c.id === resumingCampaignId) || null
 
   return <>
@@ -293,7 +326,7 @@ export default function LinkedInWorkspace({
       onRetry={retry}
       onCancel={cancel}
       onSchedule={toggleSchedule}
-      onEditProfiles={campaign => setEditingProfilesId(campaign.id)}
+      onEditCampaign={campaign => setEditingCampaignId(campaign.id)}
       onRunNow={runNow}
       onExport={exportCampaign}
       onDelete={deleteCampaign}
@@ -309,6 +342,9 @@ export default function LinkedInWorkspace({
       onPage={setCampaignPage}
       search={campaignSearch}
       formStatus={campaignFormStatus}
+      relevance={campaignRelevance}
+      onRelevance={value => { setCampaignRelevance(value); setCampaignPage(1) }}
+      onMarkLead={markLead}
       profileOptions={profileOptions}
       profiles={campaignProfiles}
       onProfiles={values => { setCampaignProfiles(values); setCampaignPage(1) }}
@@ -324,8 +360,8 @@ export default function LinkedInWorkspace({
       onCancel={cancel}
       onSchedule={toggleSchedule}
       onRunNow={runNow}
-      onExport={exportCampaign}
-      onEditProfiles={campaign => setEditingProfilesId(campaign.id)}
+      onExport={exportSelectedCampaign}
+      onEditCampaign={campaign => setEditingCampaignId(campaign.id)}
       onDelete={deleteCampaign}
     />}
     {tab === 'linkedin-leads' && <LinkedInLeads
@@ -340,6 +376,9 @@ export default function LinkedInWorkspace({
       profiles={allProfiles}
       onProfiles={values => { setAllProfiles(values); setPage(1) }}
       formStatus={formStatus}
+      relevance={relevance}
+      onRelevance={value => { setRelevance(value); setPage(1) }}
+      onMarkLead={markLead}
       fromDate={fromDate}
       toDate={toDate}
       onSearch={value => { setSearch(value); setPage(1) }}
@@ -350,11 +389,11 @@ export default function LinkedInWorkspace({
       onPage={setPage}
       onExport={exportLeads}
     />}
-    {editingProfilesCampaign && <AddProfilesForm
-      campaign={editingProfilesCampaign}
-      maxProfiles={config?.max_profiles || 100}
-      onClose={() => setEditingProfilesId('')}
-      onSubmit={urls => updateProfiles(editingProfilesCampaign.id, urls)}
+    {editingCampaign && <EditCampaignForm
+      campaign={editingCampaign}
+      config={config}
+      onClose={() => setEditingCampaignId('')}
+      onSubmit={payload => editCampaign(editingCampaign.id, payload)}
     />}
     {resumingCampaign && <ResumeCampaignForm
       campaign={resumingCampaign}

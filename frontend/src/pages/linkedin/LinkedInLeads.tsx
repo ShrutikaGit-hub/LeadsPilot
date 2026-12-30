@@ -1,7 +1,7 @@
 import { Download, Search } from 'lucide-react'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
-import type { LinkedInCampaign, LinkedInLead, LinkedInProfileOption } from '../../services/linkedinService'
+import type { LeadRelevance, LinkedInCampaign, LinkedInLead, LinkedInProfileOption } from '../../services/linkedinService'
 
 export default function LinkedInLeads({
   campaigns,
@@ -12,6 +12,7 @@ export default function LinkedInLeads({
   search,
   campaignId,
   formStatus,
+  relevance,
   profileOptions,
   profiles,
   onProfiles,
@@ -20,6 +21,8 @@ export default function LinkedInLeads({
   onSearch,
   onCampaignId,
   onFormStatus,
+  onRelevance,
+  onMarkLead,
   onFromDate,
   onToDate,
   onPage,
@@ -33,6 +36,7 @@ export default function LinkedInLeads({
   search: string
   campaignId: string
   formStatus: string
+  relevance: string
   profileOptions: LinkedInProfileOption[]
   profiles: string[]
   onProfiles: (values: string[]) => void
@@ -41,12 +45,14 @@ export default function LinkedInLeads({
   onSearch: (value: string) => void
   onCampaignId: (value: string) => void
   onFormStatus: (value: string) => void
+  onRelevance: (value: string) => void
+  onMarkLead: (lead: LinkedInLead, relevance: LeadRelevance) => void
   onFromDate: (value: string) => void
   onToDate: (value: string) => void
   onPage: (value: number) => void
   onExport: () => void
 }) {
-  const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || fromDate || toDate)
+  const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || relevance || fromDate || toDate)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <section className="panel campaignLeadsPanel">
     <div className="panelHead">
@@ -74,16 +80,24 @@ export default function LinkedInLeads({
             <option value="not_requested">Not requested</option>
           </select>
         </label>
+        <label className="inlineField">Relevance
+          <select value={relevance} onChange={e => onRelevance(e.target.value)}>
+            <option value="">All</option>
+            <option value="relevant">Relevant</option>
+            <option value="not_relevant">Not relevant</option>
+            <option value="unmarked">Not marked</option>
+          </select>
+        </label>
         <label className="inlineField searchField">
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" />
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onFormStatus(''); onFromDate(''); onToDate('') }}>Clear</button>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onFormStatus(''); onRelevance(''); onFromDate(''); onToDate('') }}>Clear</button>
         <button type="button" className="secondary" onClick={onExport}><Download size={14} /> Export</button>
       </div>
     </div>
     {leads.length === 0 && filtersActive
       ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>No leads match the selected filters.</p></div>
-      : <LinkedInLeadsTable leads={leads} showCampaignMeta />}
+      : <LinkedInLeadsTable leads={leads} showCampaignMeta onMark={onMarkLead} />}
     {pages > 1 && <div className="paginationBar">
       <button type="button" className="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
       <small>Page {page} of {pages}</small>

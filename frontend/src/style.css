@@ -390,11 +390,11 @@ tbody tr:hover {
 }
 
 .campaignLeadsPanel table.leadsTable {
-    min-width: 1180px;
+    min-width: 1320px;
 }
 
 .campaignLeadsPanel table.leadsTable.withMeta {
-    min-width: 1380px;
+    min-width: 1520px;
 }
 
 .campaignLeadsPanel table.websiteLeadsTable {
@@ -2076,7 +2076,105 @@ tbody tr:hover { background: #f1faf5; }
     gap: 7px;
 }
 
+.modal .followUpField input:disabled {
+    background: #eef2ef;
+    color: #93a099;
+    cursor: not-allowed;
+}
+
+.toggleRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    width: 100%;
+    margin-top: 14px;
+    padding: 12px;
+    border: 1px solid #e3ebe6;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.toggleRow.on {
+    border-color: #bfe3d0;
+    background: #f1f8f3;
+}
+
+.toggleRow:focus-visible,
+.relevanceBtn:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+.toggleText b,
+.toggleText small {
+    display: block;
+    font-size: 12px;
+}
+
+.toggleText small {
+    margin-top: 3px;
+    color: #6d7b73;
+    line-height: 1.45;
+}
+
+.toggleTrack {
+    flex: none;
+    width: 38px;
+    height: 22px;
+    padding: 2px;
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: #c5d0ca;
+    transition: background .15s;
+}
+
+.toggleTrack span {
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform .15s;
+}
+
+.toggleRow.on .toggleTrack { background: var(--brand); }
+.toggleRow.on .toggleTrack span { transform: translateX(16px); }
+
+.relevanceCell {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 118px;
+}
+
+.relevanceBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border: 1px solid #dfe8e2;
+    border-radius: 999px;
+    background: #fff;
+    color: #5d6b73;
+    font: 700 11px 'DM Sans';
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.relevanceBtn.yes:hover, .relevanceBtn.yes.active { border-color: var(--brand); color: var(--brand-dark); }
+.relevanceBtn.no:hover, .relevanceBtn.no.active { border-color: #c24545; color: #a83838; }
+.relevanceBtn.yes.active { background: var(--brand-soft); }
+.relevanceBtn.no.active { background: #fbe9e9; }
+
 .editProfileList {
+    max-height: 220px;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 8px;

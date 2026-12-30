@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-from typing import Optional
+from typing import Literal, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,7 +39,16 @@ from .dedupe import visible
 from .normalize import clean_phone
 from .email_outreach import FOLLOW_UP_INTERVAL_DAYS, parse_follow_up_days, start_email_outreach, stop_email_sequences
 from .outreach import skip_remaining_form_fills, start_form_filling
-from .scheduler import DAILY, IDLE_STATUSES, fresh_run_fields, next_daily_run, resolve_timezone
+from .scheduler import (
+    DAILY,
+    IDLE_STATUSES,
+    apply_pending_settings,
+    fresh_run_fields,
+    keep_started_sequences,
+    next_daily_run,
+    resolve_timezone,
+    with_pending_settings,
+)
 from .urls import normalize_profile_url, profile_slug
 
 router = APIRouter(prefix="/api/linkedin", tags=["linkedin"])
@@ -86,8 +95,7 @@ class LinkedInCampaignIn(BaseModel):
     ai_prompt: str = Field(default="", max_length=50000)
 
 
-class LinkedInScheduleIn(BaseModel):
-    enabled: bool
+class LinkedInOutreachIn(BaseModel):
     form_fill_enabled: Optional[bool] = None
     authorized_outreach: Optional[bool] = None
     email_fallback_enabled: Optional[bool] = None
@@ -103,8 +111,18 @@ class LinkedInScheduleIn(BaseModel):
     ai_prompt: Optional[str] = Field(default=None, max_length=50000)
 
 
-class LinkedInProfilesIn(BaseModel):
+class LinkedInScheduleIn(LinkedInOutreachIn):
+    enabled: bool
+
+
+class LinkedInCampaignEditIn(LinkedInOutreachIn):
+    name: str = Field(min_length=2, max_length=100)
     target_profile_urls: list[str] = Field(min_length=1, max_length=1000)
+    enrich_contacts: Optional[bool] = None
+
+
+class LinkedInRelevanceIn(BaseModel):
+    relevance: Literal["relevant", "not_relevant", ""]
 
 
 def _parse_profiles(raw_urls) -> dict:
@@ -170,6 +188,11 @@ def _require_campaign(campaign_id: str):
     return item
 
 
+def _campaign_view(campaign: dict) -> dict:
+    """Show saved edits right away, flagged until the next run applies them."""
+    return {**serialize(with_pending_settings(campaign)), "pending_changes": bool(campaign.get("pending_settings"))}
+
+
 def _require_lead(lead_id: str):
     item = linkedin_leads.find_one({"_id": {"$in": _id_candidates(lead_id)}})
     if not item:
@@ -211,8 +234,13 @@ def _lead_query(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
+    relevance: Optional[str] = None,
 ):
     query: dict = visible()
+    if relevance == "unmarked":
+        query["relevance"] = {"$in": [None, ""]}
+    elif relevance:
+        query["relevance"] = relevance
     slugs = list(dict.fromkeys(s.strip().lower() for s in (profiles or "").split(",") if s.strip()))[:1000]
     if slugs:
         pattern = {"$regex": "^https://www\\.linkedin\\.com/in/(" + "|".join(re.escape(s) for s in slugs) + ")/?$", "$options": "i"}
@@ -299,6 +327,7 @@ def _flatten_lead(doc, campaign_map=None):
     row["email_error"] = row.get("email_error") or ""
     row["email_message"] = row.get("email_message") or ""
     row["email_history"] = row.get("email_history") or []
+    row["relevance"] = row.get("relevance") or ""
     return row
 
 
@@ -313,6 +342,7 @@ def _workbook(rows, filename):
         "Business Phone", "Company LinkedIn", "Enrichment Status",
         "Outreach Company", "Form Fill Status", "Page Message", "Form Fill Detail", "AI Message",
         "Email To", "Email Status", "Email Step", "Next Email", "Email Error", "Email Message",
+        "Relevance",
     ]
     sheet.append(headers)
     for cell in sheet[1]:
@@ -348,8 +378,9 @@ def _workbook(rows, filename):
             str(lead.get("next_email_at") or "")[:19],
             lead.get("email_error") or "",
             lead.get("email_message") or "",
+            {"relevant": "Relevant", "not_relevant": "Not relevant"}.get(lead.get("relevance"), ""),
         ])
-    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 55]
+    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 55, 16]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
@@ -519,14 +550,14 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
 @router.get("/campaigns")
 def list_campaigns(user=Depends(get_current_user)):
     return [
-        serialize(x)
+        _campaign_view(x)
         for x in linkedin_campaigns.find({}).sort("created_at", -1).limit(200)
     ]
 
 
 @router.get("/campaigns/{campaign_id}")
 def get_campaign(campaign_id: str, user=Depends(get_current_user)):
-    return serialize(_require_campaign(campaign_id))
+    return _campaign_view(_require_campaign(campaign_id))
 
 
 @router.post("/campaigns/{campaign_id}/start")
@@ -547,6 +578,9 @@ def start_campaign(campaign_id: str, user=Depends(get_current_user)):
         )
         if not claimed.modified_count:
             raise HTTPException(400, "This LinkedIn campaign is already running.")
+        if fields.get("actor_run_id") == "":
+            # A resumed failed run keeps the settings it started with.
+            apply_pending_settings(campaign["_id"])
         _queue_campaign(str(campaign["_id"]))
         return {"id": str(campaign["_id"]), "message": "LinkedIn campaign queued"}
     linkedin_campaigns.update_one({"_id": campaign["_id"]}, {"$set": {
@@ -582,7 +616,7 @@ def _resume_text(payload_value, campaign_value, fallback="") -> str:
     return str(campaign_value or fallback).strip()
 
 
-def _resume_outreach_fields(campaign: dict, payload: LinkedInScheduleIn) -> dict:
+def _outreach_settings(campaign: dict, payload: LinkedInOutreachIn) -> dict:
     form_fill_enabled = campaign.get("form_fill_enabled") if payload.form_fill_enabled is None else bool(payload.form_fill_enabled)
     email_fallback_enabled = (
         campaign.get("email_fallback_enabled") if payload.email_fallback_enabled is None else bool(payload.email_fallback_enabled)
@@ -634,7 +668,6 @@ def _resume_outreach_fields(campaign: dict, payload: LinkedInScheduleIn) -> dict
         "message_subject": message_subject,
         "message_template": message_template,
         "ai_prompt": ai_prompt if (form_fill_enabled or email_fallback_enabled) else (campaign.get("ai_prompt") or ""),
-        "cancel_requested": False,
     }
     if email_fallback_enabled:
         try:
@@ -664,10 +697,16 @@ def update_schedule(campaign_id: str, payload: LinkedInScheduleIn, user=Depends(
         raise HTTPException(400, "Only daily LinkedIn campaigns have a schedule.")
     now = datetime.now(timezone.utc)
     fields = {"schedule_enabled": payload.enabled, "schedule_hour": LINKEDIN_DAILY_RUN_HOUR, "updated_at": now}
+    update = {"$set": fields}
     if payload.enabled:
         fields["next_run_at"] = next_daily_run(now, campaign.get("schedule_timezone") or "")
-        fields.update(_resume_outreach_fields(campaign, payload))
-    linkedin_campaigns.update_one({"_id": campaign["_id"]}, {"$set": fields})
+        fields["cancel_requested"] = False
+        # Resuming also applies edits saved while the campaign was paused.
+        fields.update(campaign.get("pending_settings") or {})
+        fields.update(_outreach_settings(with_pending_settings(campaign), payload))
+        update["$unset"] = {"pending_settings": ""}
+        keep_started_sequences(campaign, fields.get("email_follow_up_days"))
+    linkedin_campaigns.update_one({"_id": campaign["_id"]}, update)
     if payload.enabled:
         _start_resumed_outreach(str(campaign["_id"]))
         return {"id": str(campaign["_id"]), "message": "Campaign resumed"}
@@ -687,72 +726,36 @@ def delete_campaign(campaign_id: str, user=Depends(get_current_user)):
     return {"id": campaign_key, "message": "LinkedIn campaign deleted"}
 
 
-@router.put("/campaigns/{campaign_id}/profiles")
-def update_profiles(campaign_id: str, payload: LinkedInProfilesIn, user=Depends(get_current_user)):
-    incoming = _parse_profiles(payload.target_profile_urls)
-    updated = list(incoming.values())
-    if len(updated) > LINKEDIN_MAX_PROFILES:
-        raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} profiles.")
-    for _ in range(3):
-        campaign = _require_campaign(campaign_id)
-        if campaign.get("schedule") != DAILY:
-            raise HTTPException(400, "Profiles can only be edited on daily LinkedIn campaigns.")
-        current = _campaign_profiles(campaign)
-        result = linkedin_campaigns.update_one(
-            {"_id": campaign["_id"]},
-            {"$set": {
-                "target_profile_urls": updated,
-                "target_profile_url": updated[0],
-                "updated_at": datetime.now(timezone.utc),
-            }},
-        )
-        if result.modified_count or current == updated:
-            added = [url for url in updated if profile_slug(url) not in {profile_slug(item) for item in current}]
-            removed = [url for url in current if profile_slug(url) not in {profile_slug(item) for item in updated}]
-            parts = []
-            if added:
-                parts.append(f"added {len(added)}")
-            if removed:
-                parts.append(f"removed {len(removed)}")
-            summary = ", ".join(parts) if parts else "no profile changes"
-            return {
-                "id": str(campaign["_id"]),
-                "added": len(added),
-                "removed": len(removed),
-                "message": f"Profiles updated ({summary}). Changes apply from the next run.",
-            }
-    raise HTTPException(409, "This campaign was just updated. Please try again.")
-
-
-@router.post("/campaigns/{campaign_id}/profiles")
-def add_profiles(campaign_id: str, payload: LinkedInProfilesIn, user=Depends(get_current_user)):
-    incoming = _parse_profiles(payload.target_profile_urls)
-    for _ in range(3):
-        campaign = _require_campaign(campaign_id)
-        if campaign.get("schedule") != DAILY:
-            raise HTTPException(400, "Profiles can only be added to daily LinkedIn campaigns.")
-        current = _campaign_profiles(campaign)
-        known = {profile_slug(url) for url in current}
-        added = [url for slug, url in incoming.items() if slug not in known]
-        if not added:
-            raise HTTPException(400, "These profiles are already in this campaign.")
-        updated = current + added
-        if len(updated) > LINKEDIN_MAX_PROFILES:
-            remaining = max(0, LINKEDIN_MAX_PROFILES - len(current))
-            raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} profiles. You can add {remaining} more.")
-        result = linkedin_campaigns.update_one(
-            {"_id": campaign["_id"], "target_profile_urls": campaign.get("target_profile_urls")},
-            {"$set": {"target_profile_urls": updated, "updated_at": datetime.now(timezone.utc)}},
-        )
-        if result.modified_count:
-            duplicates = len(incoming) - len(added)
-            message = f"Added {len(added)} profile{'s' if len(added) != 1 else ''}"
-            if duplicates:
-                message += f" ({duplicates} already in the campaign)"
-            included = "It" if len(added) == 1 else "They"
-            return {"id": str(campaign["_id"]), "added": len(added), "message": f"{message}. {included} will be included in the next run."}
-    raise HTTPException(409, "This campaign was just updated. Please try again.")
-
+@router.put("/campaigns/{campaign_id}")
+def edit_campaign(campaign_id: str, payload: LinkedInCampaignEditIn, user=Depends(get_current_user)):
+    """Save edits without touching the current run. They are applied when the next run starts."""
+    campaign = _require_campaign(campaign_id)
+    if campaign.get("schedule") != DAILY:
+        raise HTTPException(400, "Only daily LinkedIn campaigns can be edited.")
+    name = payload.name.strip()
+    if len(name) < 2:
+        raise HTTPException(400, "Campaign name is required.")
+    profile_urls = list(_parse_profiles(payload.target_profile_urls).values())
+    if len(profile_urls) > LINKEDIN_MAX_PROFILES:
+        raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} LinkedIn profiles.")
+    latest = with_pending_settings(campaign)
+    pending = {
+        **(campaign.get("pending_settings") or {}),
+        **_outreach_settings(latest, payload),
+        "target_profile_urls": profile_urls,
+        "target_profile_url": profile_urls[0],
+    }
+    if profile_slug(profile_urls[0]) != profile_slug(campaign.get("target_profile_url") or ""):
+        pending["target_profile_name"] = ""
+    if payload.enrich_contacts is not None:
+        pending["enrich_contacts"] = payload.enrich_contacts
+    linkedin_campaigns.update_one({"_id": campaign["_id"]}, {"$set": {
+        "name": name,
+        "campaign_name": name,
+        "pending_settings": pending,
+        "updated_at": datetime.now(timezone.utc),
+    }})
+    return {"id": str(campaign["_id"]), "message": "Campaign saved. Changes apply from the next run."}
 
 @router.get("/profiles")
 def list_profiles(campaign_id: Optional[str] = None, user=Depends(get_current_user)):
@@ -803,12 +806,13 @@ def campaign_results(
     enrichment_status: Optional[str] = None,
     form_submit_status: Optional[str] = None,
     profiles: Optional[str] = None,
+    relevance: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
     campaign = _require_campaign(campaign_id)
-    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, profiles=profiles)
+    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, profiles=profiles, relevance=relevance)
     total = linkedin_leads.count_documents(query)
     skip = (page - 1) * page_size
     rows = [
@@ -842,11 +846,12 @@ def list_leads(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
+    relevance: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles)
+    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles, relevance)
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     total = linkedin_leads.count_documents(query)
@@ -868,9 +873,10 @@ def export_leads(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
+    relevance: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles)
+    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles, relevance)
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     rows = [_flatten_lead(x, campaign_map) for x in linkedin_leads.find(query).sort("created_at", -1)]
@@ -880,3 +886,12 @@ def export_leads(
 @router.get("/leads/{lead_id}")
 def get_lead(lead_id: str, user=Depends(get_current_user)):
     return serialize(_require_lead(lead_id))
+
+@router.patch("/leads/{lead_id}/relevance")
+def set_lead_relevance(lead_id: str, payload: LinkedInRelevanceIn, user=Depends(get_current_user)):
+    lead = _require_lead(lead_id)
+    linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": {
+        "relevance": payload.relevance,
+        "updated_at": datetime.now(timezone.utc),
+    }})
+    return {"id": str(lead["_id"]), "relevance": payload.relevance}

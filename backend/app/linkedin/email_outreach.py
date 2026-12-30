@@ -37,7 +37,7 @@ MAX_FOLLOW_UP_DAYS = 3650
 EMAIL_FIELDS = (
     "email_to", "email_source", "email_status", "email_step", "email_message",
     "email_error", "email_sent_at", "next_email_at", "email_sequence_active",
-    "email_history", "email_ai_status", "email_ai_error",
+    "email_history", "email_ai_status", "email_ai_error", "email_follow_up_days",
 )
 
 
@@ -439,6 +439,10 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
             _save_email(lead_id, result)
             return result
 
+    # A lead keeps the sequence it started with, even if the campaign is edited later.
+    if lead.get("email_follow_up_days") is not None:
+        campaign = {**campaign, "email_follow_up_days": lead["email_follow_up_days"]}
+
     website = _text(lead.get("outreach_website") or known_website(lead))
     company = _text(lead.get("outreach_company") or profile_company(lead))
     message, ai_status, ai_error = generate_linkedin_email_message(
@@ -487,6 +491,7 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         "email_ai_status": ai_status,
         "email_ai_error": ai_error,
         "email_history": history[-20:],
+        "email_follow_up_days": intervals,
         "email_sequence_active": bool(nxt),
         "next_email_at": nxt,
     }

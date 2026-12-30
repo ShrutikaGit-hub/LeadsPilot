@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, Globe2, Mail, Phone, UserRound } from 'lucide-react'
-import { emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, profileSlug, type LinkedInLead } from '../../services/linkedinService'
+import { Check, ExternalLink, Globe2, Mail, Phone, UserRound, X } from 'lucide-react'
+import { emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from '../LeadCells'
 
 function formatDate(value?: string | null) {
@@ -56,6 +56,16 @@ function FormFillCell({ lead, onView }: { lead: LinkedInLead; onView: () => void
     {message
       ? <button type="button" className="aiMessageBtn" onClick={onView}>View message</button>
       : <span className="faint">No AI message</span>}
+  </div>
+}
+
+function RelevanceCell({ lead, onMark }: { lead: LinkedInLead; onMark: (lead: LinkedInLead, relevance: LeadRelevance) => void }) {
+  const value = lead.relevance || ''
+  // Clicking the active mark clears it.
+  const mark = (next: LeadRelevance) => onMark(lead, value === next ? '' : next)
+  return <div className="relevanceCell">
+    <button type="button" className={`relevanceBtn yes ${value === 'relevant' ? 'active' : ''}`} aria-pressed={value === 'relevant'} onClick={() => mark('relevant')}><Check size={13} /> Relevant</button>
+    <button type="button" className={`relevanceBtn no ${value === 'not_relevant' ? 'active' : ''}`} aria-pressed={value === 'not_relevant'} onClick={() => mark('not_relevant')}><X size={13} /> Not relevant</button>
   </div>
 }
 
@@ -143,7 +153,11 @@ function EmailModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void
   </div>
 }
 
-export default function LinkedInLeadsTable({ leads, showCampaignMeta = false }: { leads: LinkedInLead[]; showCampaignMeta?: boolean }) {
+export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, onMark }: {
+  leads: LinkedInLead[]
+  showCampaignMeta?: boolean
+  onMark: (lead: LinkedInLead, relevance: LeadRelevance) => void
+}) {
   const [openLead, setOpenLead] = useState<LinkedInLead | null>(null)
   const [openEmail, setOpenEmail] = useState<LinkedInLead | null>(null)
   if (!leads.length) {
@@ -166,6 +180,7 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false }: 
             <th>FORM FILL</th>
             <th>FORM FILL DETAIL</th>
             <th>EMAIL</th>
+            <th>RELEVANCE</th>
           </tr>
         </thead>
         <tbody>
@@ -195,6 +210,7 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false }: 
               <td><FormFillCell lead={lead} onView={() => setOpenLead(lead)} /></td>
               <td><FormFillDetail lead={lead} /></td>
               <td><EmailCell lead={lead} onView={() => setOpenEmail(lead)} /></td>
+              <td><RelevanceCell lead={lead} onMark={onMark} /></td>
             </tr>
           })}
         </tbody>

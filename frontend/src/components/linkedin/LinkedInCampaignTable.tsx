@@ -13,7 +13,7 @@ export default function LinkedInCampaignTable({
   onRetry,
   onCancel,
   onSchedule,
-  onEditProfiles,
+  onEditCampaign,
   onRunNow,
   onExport,
   onDelete,
@@ -23,7 +23,7 @@ export default function LinkedInCampaignTable({
   onRetry: (id: string) => void
   onCancel: (id: string) => void
   onSchedule: (campaign: LinkedInCampaign) => void
-  onEditProfiles: (campaign: LinkedInCampaign) => void
+  onEditCampaign: (campaign: LinkedInCampaign) => void
   onRunNow: (campaign: LinkedInCampaign) => void
   onExport: (id: string) => void
   onDelete: (campaign: LinkedInCampaign) => void
@@ -72,7 +72,7 @@ export default function LinkedInCampaignTable({
                 {daily && <button type="button" className="fancyBtn pause" title={campaign.schedule_enabled ? 'Pause daily runs' : 'Resume daily runs'} onClick={() => onSchedule(campaign)}>
                   {campaign.schedule_enabled ? <><Pause size={13} /> Pause</> : <><Play size={13} /> Resume</>}
                 </button>}
-                {daily && <button type="button" className="fancyBtn edit" title="Edit profiles" onClick={() => onEditProfiles(campaign)}><Pencil size={13} /> Edit profiles</button>}
+                {daily && <button type="button" className="fancyBtn edit" title="Edit campaign" onClick={() => onEditCampaign(campaign)}><Pencil size={13} /> Edit campaign</button>}
                 {daily && !['pending', 'queued', 'running', 'enriching', 'processing_submissions'].includes(campaign.status) && campaign.status !== 'failed' &&
                   <button type="button" className="fancyBtn run" title="Run this campaign now" onClick={() => onRunNow(campaign)}><Play size={13} /> Run now</button>}
                 <button type="button" className="fancyBtn export" title="Export Excel" onClick={() => onExport(campaign.id)}><Download size={13} /> Export</button>
