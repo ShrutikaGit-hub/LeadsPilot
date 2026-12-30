@@ -25,6 +25,14 @@ export type LinkedInCampaign = {
   email_fallback_enabled?: boolean
   authorized_email_outreach?: boolean
   email_follow_up_days?: number[]
+  sender_name?: string
+  sender_email?: string
+  sender_phone?: string
+  sender_company?: string
+  sender_website?: string
+  message_subject?: string
+  message_template?: string
+  ai_prompt?: string
   submission_total?: number
   submission_completed?: number
   status: string
@@ -310,6 +318,15 @@ export const linkedinService = {
     authorized_outreach: boolean
     email_fallback_enabled: boolean
     authorized_email_outreach: boolean
+    email_follow_up_days?: number[]
+    sender_name?: string
+    sender_email?: string
+    sender_phone?: string
+    sender_company?: string
+    sender_website?: string
+    message_subject?: string
+    message_template?: string
+    ai_prompt?: string
   }) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/schedule`, {
       method: 'POST',

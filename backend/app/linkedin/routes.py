@@ -92,6 +92,15 @@ class LinkedInScheduleIn(BaseModel):
     authorized_outreach: Optional[bool] = None
     email_fallback_enabled: Optional[bool] = None
     authorized_email_outreach: Optional[bool] = None
+    email_follow_up_days: Optional[list[int] | str] = None
+    sender_name: Optional[str] = Field(default=None, max_length=120)
+    sender_email: Optional[str] = Field(default=None, max_length=254)
+    sender_phone: Optional[str] = Field(default=None, max_length=40)
+    sender_company: Optional[str] = Field(default=None, max_length=120)
+    sender_website: Optional[str] = Field(default=None, max_length=240)
+    message_subject: Optional[str] = Field(default=None, max_length=160)
+    message_template: Optional[str] = Field(default=None, max_length=3000)
+    ai_prompt: Optional[str] = Field(default=None, max_length=50000)
 
 
 class LinkedInProfilesIn(BaseModel):
@@ -567,6 +576,12 @@ def cancel_campaign(campaign_id: str, user=Depends(get_current_user)):
     return {"id": str(campaign["_id"]), "message": "LinkedIn campaign cancelled"}
 
 
+def _resume_text(payload_value, campaign_value, fallback="") -> str:
+    if payload_value is not None:
+        return str(payload_value).strip()
+    return str(campaign_value or fallback).strip()
+
+
 def _resume_outreach_fields(campaign: dict, payload: LinkedInScheduleIn) -> dict:
     form_fill_enabled = campaign.get("form_fill_enabled") if payload.form_fill_enabled is None else bool(payload.form_fill_enabled)
     email_fallback_enabled = (
@@ -578,45 +593,58 @@ def _resume_outreach_fields(campaign: dict, payload: LinkedInScheduleIn) -> dict
         if payload.authorized_email_outreach is not None
         else bool(campaign.get("authorized_email_outreach"))
     )
+    sender_name = _resume_text(payload.sender_name, campaign.get("sender_name"))
+    sender_email = _resume_text(payload.sender_email, campaign.get("sender_email"))
+    sender_phone = _resume_text(payload.sender_phone, campaign.get("sender_phone"))
+    sender_company = _resume_text(payload.sender_company, campaign.get("sender_company"))
+    sender_website = _resume_text(payload.sender_website, campaign.get("sender_website"))
+    message_subject = _resume_text(payload.message_subject, campaign.get("message_subject"), "Business enquiry")
+    message_template = payload.message_template if payload.message_template is not None else (campaign.get("message_template") or "")
+    ai_prompt = _resume_text(payload.ai_prompt, campaign.get("ai_prompt"), DEFAULT_LINKEDIN_AI_PROMPT)
     if form_fill_enabled:
         if not authorized_outreach:
             raise HTTPException(400, "Confirm that you are authorized to contact these companies through their websites.")
-        if not all([
-            (campaign.get("sender_name") or "").strip(),
-            (campaign.get("sender_email") or "").strip(),
-            (campaign.get("sender_phone") or "").strip(),
-            (campaign.get("sender_company") or "").strip(),
-            (campaign.get("sender_website") or "").strip(),
-            (campaign.get("message_subject") or "").strip(),
-        ]):
+        if not all([sender_name, sender_email, sender_phone, sender_company, sender_website, message_subject]):
             raise HTTPException(400, "Sender name, email, phone, company, website, and message subject are required for form filling.")
-        if not GEMINI_API_KEY and not (campaign.get("message_template") or "").strip():
+        if "@" not in sender_email:
+            raise HTTPException(400, "Enter a valid sender email address.")
+        if not GEMINI_API_KEY and not str(message_template or "").strip():
             raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
     if email_fallback_enabled:
         if not authorized_email:
             raise HTTPException(400, "Confirm that you are authorized to email these companies.")
         if not smtp_configured():
             raise HTTPException(400, "Configure SMTP_HOST and SMTP_FROM in backend/.env to send outreach emails.")
-        if not all([
-            (campaign.get("sender_name") or "").strip(),
-            (campaign.get("sender_email") or "").strip(),
-            (campaign.get("sender_company") or "").strip(),
-            (campaign.get("message_subject") or "").strip(),
-        ]):
+        if not all([sender_name, sender_email, sender_company, message_subject]):
             raise HTTPException(400, "Sender name, email, company, and message subject are required to email leads.")
-        if not GEMINI_API_KEY and not (campaign.get("message_template") or "").strip():
+        if "@" not in sender_email:
+            raise HTTPException(400, "Enter a valid sender email address.")
+        if not GEMINI_API_KEY and not str(message_template or "").strip():
             raise HTTPException(400, "Configure GEMINI_API_KEY or provide a fallback message template.")
     fields = {
         "form_fill_enabled": bool(form_fill_enabled),
         "authorized_outreach": bool(form_fill_enabled and authorized_outreach),
         "email_fallback_enabled": bool(email_fallback_enabled),
         "authorized_email_outreach": bool(email_fallback_enabled and authorized_email),
+        "sender_name": sender_name,
+        "sender_email": sender_email,
+        "sender_phone": sender_phone,
+        "sender_company": sender_company,
+        "sender_website": sender_website,
+        "message_subject": message_subject,
+        "message_template": message_template,
+        "ai_prompt": ai_prompt if (form_fill_enabled or email_fallback_enabled) else (campaign.get("ai_prompt") or ""),
         "cancel_requested": False,
     }
-    if (form_fill_enabled or email_fallback_enabled) and not (campaign.get("ai_prompt") or "").strip():
-        fields["ai_prompt"] = DEFAULT_LINKEDIN_AI_PROMPT
-    if email_fallback_enabled and not campaign.get("email_follow_up_days"):
-        fields["email_follow_up_days"] = list(FOLLOW_UP_INTERVAL_DAYS)
+    if email_fallback_enabled:
+        try:
+            fields["email_follow_up_days"] = parse_follow_up_days(
+                payload.email_follow_up_days
+                if payload.email_follow_up_days is not None
+                else (campaign.get("email_follow_up_days") or list(FOLLOW_UP_INTERVAL_DAYS))
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
     return fields
 
 
