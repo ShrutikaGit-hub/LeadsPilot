@@ -1,11 +1,19 @@
 from datetime import datetime, timedelta, timezone
 
+from app.default_linkedin_ai_prompt import (
+    DEFAULT_EMAIL_AI_PROMPT,
+    DEFAULT_LINKEDIN_AI_PROMPT,
+    email_prompt,
+    form_prompt,
+)
 from app.linkedin.email_outreach import (
     FOLLOW_UP_INTERVAL_DAYS,
     extract_emails_from_text,
+    generate_linkedin_email,
     next_email_at,
     parse_follow_up_days,
     resolve_recipient_email,
+    split_email,
 )
 
 
@@ -128,7 +136,71 @@ def test_recipient_uses_leads_scraper_email(monkeypatch):
     assert resolved["source"] == "leads_scraper"
 
 
+def test_split_email():
+    assert split_email("Subject: SEO support\n\nHi Asha,\n\nBody") == ("SEO support", "Hi Asha,\n\nBody")
+    assert split_email("**Subject:** [SEO support]\nHi") == ("SEO support", "Hi")
+    assert split_email("```\nSubject: SEO\n\nHi\n```") == ("SEO", "Hi")
+    assert split_email("Here is the email:\nSubject: SEO\n\nHi") == ("SEO", "Hi")
+    assert split_email("Hi Asha,\n\nBody") == ("", "Hi Asha,\n\nBody")
+    assert split_email("Subject:\n\nHi") == ("", "Hi")
+
+
+def test_first_email_uses_email_prompt_not_form_message(monkeypatch):
+    prompts = []
+
+    def fake_generate(prompt, tools=None):
+        prompts.append(prompt)
+        return "Subject: SEO support\n\nHi Asha"
+
+    monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", fake_generate)
+    lead = {"generated_message": "FORM TEXT", "form_submit_status": "confirmed", "post": {"content": "Need SEO"}}
+    campaign = {"ai_prompt": "FORM PROMPT", "email_ai_prompt": "EMAIL PROMPT", "message_subject": "Business enquiry"}
+    assert generate_linkedin_email(lead, campaign, "", "Acme", 1) == ("SEO support", "Hi Asha", "generated", "")
+    assert "EMAIL PROMPT" in prompts[0] and "FORM PROMPT" not in prompts[0]
+    assert "Submission history" in prompts[0] and "FORM TEXT" in prompts[0]
+
+    # A form that was never submitted is not submission history.
+    generate_linkedin_email({**lead, "form_submit_status": "failed"}, campaign, "", "Acme", 1)
+    assert "FORM TEXT" not in prompts[1]
+
+
+def test_follow_up_keeps_first_subject(monkeypatch):
+    prompts = []
+
+    def fake_generate(prompt, tools=None):
+        prompts.append(prompt)
+        return "Subject: Something new\n\nShort follow-up"
+
+    monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", fake_generate)
+    lead = {"email_subject": "SEO support", "email_message": "FIRST EMAIL", "email_ai_status": "generated"}
+    subject, body, _, _ = generate_linkedin_email(lead, {}, "", "Acme", 2)
+    assert (subject, body) == ("SEO support", "Short follow-up")
+    assert "FIRST EMAIL" in prompts[0] and "follow-up email 2 of 4" in prompts[0]
+
+
+def test_email_fallback_and_retry(monkeypatch):
+    def broken(prompt, tools=None):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", broken)
+    campaign = {"message_subject": "Business enquiry", "message_template": "Hi {{business_name}}"}
+    subject, body, status, _ = generate_linkedin_email({}, campaign, "", "Acme", 1)
+    assert (subject, body, status) == ("Business enquiry", "Hi Acme", "fallback_error")
+    # An AI email that failed to send is reused; fallback text is not.
+    unsent = {"email_subject": "SEO", "email_message": "Hi", "email_ai_status": "generated"}
+    assert generate_linkedin_email(unsent, campaign, "", "Acme", 1) == ("SEO", "Hi", "reused", "")
+
+
+def test_prompt_defaults():
+    assert form_prompt("") == DEFAULT_LINKEDIN_AI_PROMPT
+    assert form_prompt(" My prompt ") == "My prompt"
+    assert email_prompt(None) == DEFAULT_EMAIL_AI_PROMPT
+    assert email_prompt("Mine") == "Mine"
+
+
 if __name__ == "__main__":
+    test_split_email()
+    test_prompt_defaults()
     test_default_follow_up_sequence_is_two_two_one()
     test_parse_follow_up_days()
     test_extract_email_from_post()
@@ -146,4 +218,7 @@ if __name__ == "__main__":
     test_recipient_skips_profile_email_when_company_differs(dummy)
     test_recipient_uses_enrichment_when_companies_match(dummy)
     test_recipient_uses_leads_scraper_email(dummy)
+    test_first_email_uses_email_prompt_not_form_message(dummy)
+    test_follow_up_keeps_first_subject(dummy)
+    test_email_fallback_and_retry(dummy)
     print("linkedin email outreach tests passed")

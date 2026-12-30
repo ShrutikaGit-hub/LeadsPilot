@@ -15,15 +15,12 @@ function text(value?: string | null) {
 
 function aiMessageText(lead: LinkedInLead) {
   if (lead.generated_message?.trim()) return lead.generated_message.trim()
-  if (lead.email_message?.trim()) return lead.email_message.trim()
   if (lead.ai_message_error?.trim()) return `AI message failed: ${lead.ai_message_error.trim()}`
   return ''
 }
 
 function emailBody(lead: LinkedInLead) {
-  if (lead.email_message?.trim()) return lead.email_message.trim()
-  if (lead.generated_message?.trim()) return lead.generated_message.trim()
-  return ''
+  return lead.email_message?.trim() || ''
 }
 
 function formatDateTime(value?: string | null) {
@@ -135,6 +132,7 @@ function EmailModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void
       </div>
       <div className="emailPreviewMeta">
         <p><b>To:</b> {lead.email_to || '—'}</p>
+        {lead.email_subject && <p><b>Subject:</b> {lead.email_subject}</p>}
         <p><b>Status:</b> {emailStatusLabel(lead.email_status, lead.email_step)}</p>
         {lead.email_sent_at && <p><b>Last sent:</b> {formatDateTime(lead.email_sent_at)}</p>}
         {lead.next_email_at && lead.email_sequence_active && <p><b>Next follow-up:</b> {formatDateTime(lead.next_email_at)}</p>}

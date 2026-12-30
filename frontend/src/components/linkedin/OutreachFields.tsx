@@ -13,6 +13,7 @@ export type OutreachValues = {
   subject: string
   template: string
   aiPrompt: string
+  emailAiPrompt: string
 }
 
 export function outreachDefaults(config: LinkedInConfig | null, campaign?: LinkedInCampaign): OutreachValues {
@@ -31,6 +32,7 @@ export function outreachDefaults(config: LinkedInConfig | null, campaign?: Linke
     subject: campaign?.message_subject || 'Business enquiry',
     template: campaign?.message_template || '',
     aiPrompt: campaign?.ai_prompt || config?.default_ai_prompt || '',
+    emailAiPrompt: campaign?.email_ai_prompt || config?.default_email_ai_prompt || '',
   }
 }
 
@@ -72,6 +74,7 @@ export function outreachPayload(values: OutreachValues, config: LinkedInConfig |
     message_subject: values.subject.trim() || 'Business enquiry',
     message_template: values.template,
     ai_prompt: values.aiPrompt.trim() || config?.default_ai_prompt || '',
+    email_ai_prompt: values.emailAiPrompt.trim() || config?.default_email_ai_prompt || '',
   }
 }
 
@@ -97,6 +100,10 @@ export default function OutreachFields({ values, onChange, config }: {
   useEffect(() => {
     if (!values.aiPrompt && config?.default_ai_prompt) onChange({ aiPrompt: config.default_ai_prompt })
   }, [values.aiPrompt, config?.default_ai_prompt])
+
+  useEffect(() => {
+    if (!values.emailAiPrompt && config?.default_email_ai_prompt) onChange({ emailAiPrompt: config.default_email_ai_prompt })
+  }, [values.emailAiPrompt, config?.default_email_ai_prompt])
 
   return <>
     <ToggleRow
@@ -126,10 +133,16 @@ export default function OutreachFields({ values, onChange, config }: {
         <label>Company<input required value={values.senderCompany} onChange={e => onChange({ senderCompany: e.target.value })} placeholder="Your company" /></label>
       </div>
       <label>Website<input required={formFill} type="url" value={values.senderWebsite} onChange={e => onChange({ senderWebsite: e.target.value })} placeholder="https://..." /></label>
-      <label>Message subject<input required value={values.subject} onChange={e => onChange({ subject: e.target.value })} /></label>
-      <label>AI prompt for form and email messages
-        <textarea className="aiPromptField" rows={8} value={values.aiPrompt} onChange={e => onChange({ aiPrompt: e.target.value })} placeholder="Loading default LinkedIn prompt…" />
+      <label>Message subject<input required value={values.subject} onChange={e => onChange({ subject: e.target.value })} />
+        {emailOutreach && <small className="muted">{formFill ? 'Used for contact forms. ' : ''}Emails get an AI-written subject and use this one only if the AI does not return a subject.</small>}
       </label>
+      {formFill && <label>AI prompt for form filling
+        <textarea className="aiPromptField" rows={8} value={values.aiPrompt} onChange={e => onChange({ aiPrompt: e.target.value })} placeholder="Loading default form prompt…" />
+      </label>}
+      {emailOutreach && <label>AI prompt for emails
+        <textarea className="aiPromptField" rows={8} value={values.emailAiPrompt} onChange={e => onChange({ emailAiPrompt: e.target.value })} placeholder="Loading default email prompt…" />
+        <small className="muted">Writes the subject and body of the first email. Follow-ups use it too, but stay shorter and keep the same subject.</small>
+      </label>}
       <label>Fallback message template<textarea rows={3} value={values.template} onChange={e => onChange({ template: e.target.value })} placeholder="Optional — used only if Gemini is unavailable" /></label>
       <small className="muted">The AI message is personalized from the LinkedIn post content. Token: {'{{business_name}}'}.</small>
     </div>}

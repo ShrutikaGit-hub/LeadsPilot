@@ -4,6 +4,7 @@ from app.linkedin.outreach import (
     extract_urls_from_text,
     is_usable_website,
     parse_ai_json,
+    plain_text,
     resolve_company_and_website,
 )
 
@@ -65,7 +66,15 @@ def test_resolve_prefers_post_company_over_profile_website(monkeypatch):
     assert resolved["website_source"] == "ai_post_company"
 
 
+def test_plain_text_removes_markdown():
+    assert plain_text("At [Acme](https://acme.example/), **we** help") == "At Acme (https://acme.example/), we help"
+    assert plain_text("See [https://acme.example](https://acme.example/)") == "See https://acme.example/"
+    assert plain_text("See [acme.example](https://acme.example/)") == "See https://acme.example/"
+    assert plain_text("Hi [Name], see https://acme.example/") == "Hi [Name], see https://acme.example/"
+
+
 if __name__ == "__main__":
+    test_plain_text_removes_markdown()
     test_extract_urls_skips_social_links()
     test_company_priority_helpers()
     test_parse_ai_json_from_fenced_block()

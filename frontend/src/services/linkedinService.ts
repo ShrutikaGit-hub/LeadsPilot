@@ -33,6 +33,7 @@ export type LinkedInCampaign = {
   message_subject?: string
   message_template?: string
   ai_prompt?: string
+  email_ai_prompt?: string
   pending_changes?: boolean
   submission_total?: number
   submission_completed?: number
@@ -77,6 +78,7 @@ export type LinkedInLead = {
   email_status?: string | null
   email_step?: number | null
   email_error?: string | null
+  email_subject?: string | null
   email_message?: string | null
   email_sent_at?: string | null
   next_email_at?: string | null
@@ -127,6 +129,7 @@ export type LinkedInConfig = {
   email_follow_up_days?: number[]
   email_max_sends?: number
   default_ai_prompt?: string
+  default_email_ai_prompt?: string
 }
 
 export type LinkedInLeadPage = {
@@ -158,6 +161,7 @@ export type LinkedInOutreachPayload = {
   message_subject: string
   message_template: string
   ai_prompt: string
+  email_ai_prompt: string
 }
 
 export type LinkedInCampaignEditPayload = LinkedInOutreachPayload & {

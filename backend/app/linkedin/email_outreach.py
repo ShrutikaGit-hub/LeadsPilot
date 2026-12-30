@@ -13,20 +13,24 @@ from typing import Optional
 
 from ..config import GEMINI_API_KEY
 from ..db import linkedin_campaigns, linkedin_leads
+from ..default_linkedin_ai_prompt import email_prompt
 from ..services import EMAIL_RE, crawl_website
 from .contact_lookup import fill_and_save_missing_contacts, stored_other_info_email
 from .dedupe import visible
 from .enrichment import SKIP_EMAIL_MARKERS, _public_email
 from .outreach import (
+    FINAL_CHECK,
     _gemini_generate,
     _search_tools,
     companies_match,
-    generate_linkedin_message,
     known_website,
+    outreach_context,
     parse_ai_json,
+    plain_text,
     post_content,
     profile_company,
     resolve_company_and_website,
+    website_tools,
 )
 
 logger = logging.getLogger("leadpilot.linkedin.email")
@@ -35,7 +39,7 @@ FOLLOW_UP_INTERVAL_DAYS = (2, 2, 1)
 MAX_FOLLOW_UPS = 50
 MAX_FOLLOW_UP_DAYS = 3650
 EMAIL_FIELDS = (
-    "email_to", "email_source", "email_status", "email_step", "email_message",
+    "email_to", "email_source", "email_status", "email_step", "email_subject", "email_message",
     "email_error", "email_sent_at", "next_email_at", "email_sequence_active",
     "email_history", "email_ai_status", "email_ai_error", "email_follow_up_days",
 )
@@ -217,26 +221,77 @@ def find_previous_linkedin_email(campaign_id: str, email: str, exclude_id=None) 
     return linkedin_leads.find_one(visible(query), sort=[("email_sent_at", -1)])
 
 
-def generate_linkedin_email_message(lead: dict, campaign: dict, website: str, company: str, step: int):
-    max_emails = campaign_max_emails(campaign)
-    if step <= 1:
-        existing = _text(lead.get("generated_message") or lead.get("email_message"))
-        if existing:
-            return existing, "reused", ""
-        return generate_linkedin_message(lead, campaign, website, company)
+def split_email(raw: str) -> tuple[str, str]:
+    """Split 'Subject: ...' plus body text. The subject is empty when it is missing."""
+    text = re.sub(r"^```\w*\s*\n|\n\s*```$", "", _text(raw)).strip()
+    # Searching (not matching at the start) also drops a stray intro line before the subject.
+    match = re.search(r"^[*_# \t]*subject[*_]*[ \t]*:[*_ \t]*([^\n]*)(?:\n|\Z)", text, re.I | re.M)
+    if not match:
+        return "", text
+    subject = match.group(1).strip().strip("*_").strip(" \"'")
+    if subject.startswith("[") and subject.endswith("]"):
+        subject = subject[1:-1].strip()
+    return subject[:200], text[match.end():].strip()
 
-    previous = _text(lead.get("email_message") or lead.get("generated_message"))
-    extra = (
-        f"This is follow-up email {step} of {max_emails}.\n"
-        "Write a shorter follow-up of 40-70 words. Do not repeat the full original pitch. "
-        "Mention that you reached out earlier. Keep one CTA and the sender name.\n"
-        f"Previous message:\n{previous or '(not available)'}\n\n"
+
+def _fallback_email(lead: dict, campaign: dict, company: str) -> str:
+    author = _text((lead.get("lead") or {}).get("name") or (lead.get("post") or {}).get("author_name"))
+    template = _text(campaign.get("message_template")) or (
+        "Hello {{business_name}},\n\nI read your recent LinkedIn post and would like to discuss "
+        f"a potential collaboration.\n\nBest regards,\n{_text(campaign.get('sender_name'))}"
     )
-    follow_up_campaign = {
-        **campaign,
-        "ai_prompt": extra + _text(campaign.get("ai_prompt")),
-    }
-    return generate_linkedin_message(lead, follow_up_campaign, website, company)
+    return template.replace("{{business_name}}", company or author or "there").replace("{{city}}", "")
+
+
+def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: str, step: int):
+    """Write one outreach email. Returns (subject, body, ai_status, ai_error)."""
+    default_subject = _text(campaign.get("message_subject")) or "Business enquiry"
+    previous = _text(lead.get("email_message"))
+    saved_subject = _text(lead.get("email_subject"))
+    if step <= 1 and previous and saved_subject and lead.get("email_ai_status") in ("generated", "reused"):
+        # An earlier attempt wrote this email but could not send it.
+        return saved_subject, previous, "reused", ""
+
+    notes = ""
+    if step > 1:
+        notes = (
+            f"\nThis is follow-up email {step} of {campaign_max_emails(campaign)}. "
+            "For this email, these rules replace any conflicting campaign instruction:\n"
+            "- Write 40-70 words. Do not repeat the full original pitch.\n"
+            "- Mention briefly that you emailed earlier. Do not claim they replied.\n"
+            "- Keep one CTA, the signature, and the required output format.\n"
+            f"Previous email:\n{previous or '(not available)'}\n"
+        )
+    elif lead.get("form_submit_status") in ("confirmed", "attempted", "submitted") and _text(lead.get("generated_message")):
+        notes = (
+            "\nSubmission history: this message was already sent through the company's contact form. "
+            f"Do not repeat its wording:\n{_text(lead.get('generated_message'))}\n"
+        )
+    prompt = f"""
+Write an outreach email for this LinkedIn lead.
+
+{outreach_context(lead, campaign, website, company)}
+
+Personalize from the post first. Use the website only as supporting context.
+
+Follow these campaign instructions exactly:
+{email_prompt(campaign.get("email_ai_prompt"))}
+{notes}
+{FINAL_CHECK}
+"""
+    try:
+        subject, body = split_email(plain_text(_gemini_generate(prompt, tools=website_tools(website))))
+        if not body:
+            raise RuntimeError("Gemini returned an empty email.")
+        status, error = "generated", ""
+    except Exception as exc:
+        subject, body = "", _fallback_email(lead, campaign, company)
+        status, error = "fallback_error", f"{type(exc).__name__}: {str(exc)[:220]}"
+    if step > 1:
+        # Follow-ups keep the first email's subject.
+        history = lead.get("email_history") or [{}]
+        subject = saved_subject or _text(history[-1].get("subject"))
+    return subject or default_subject, body[:5000], status, error
 
 
 def _email_enabled(campaign: dict) -> bool:
@@ -445,10 +500,9 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
 
     website = _text(lead.get("outreach_website") or known_website(lead))
     company = _text(lead.get("outreach_company") or profile_company(lead))
-    message, ai_status, ai_error = generate_linkedin_email_message(
+    subject, message, ai_status, ai_error = generate_linkedin_email(
         lead, campaign, website, company, step,
     )
-    subject = _text(campaign.get("message_subject")) or "Business enquiry"
 
     try:
         send_linkedin_outreach_email(
@@ -459,6 +513,7 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
             "email_status": "failed",
             "email_to": recipient,
             "email_source": source,
+            "email_subject": subject,
             "email_message": message,
             "email_ai_status": ai_status,
             "email_ai_error": ai_error,
@@ -484,6 +539,7 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         "email_status": "sent",
         "email_to": recipient,
         "email_source": source,
+        "email_subject": subject,
         "email_message": message,
         "email_step": step,
         "email_sent_at": now,

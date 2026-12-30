@@ -23,7 +23,7 @@ from ..config import (
     LINKEDIN_MAX_COMMENTS,
     LINKEDIN_MAX_PROFILES,
 )
-from ..default_linkedin_ai_prompt import DEFAULT_LINKEDIN_AI_PROMPT
+from ..default_linkedin_ai_prompt import DEFAULT_EMAIL_AI_PROMPT, DEFAULT_LINKEDIN_AI_PROMPT, email_prompt, form_prompt
 from ..db import linkedin_campaigns, linkedin_leads
 from ..mailer import smtp_configured
 from ..providers.linkedin_actors import (
@@ -93,6 +93,7 @@ class LinkedInCampaignIn(BaseModel):
     message_subject: str = Field(default="Business enquiry", max_length=160)
     message_template: str = Field(default="", max_length=3000)
     ai_prompt: str = Field(default="", max_length=50000)
+    email_ai_prompt: str = Field(default="", max_length=50000)
 
 
 class LinkedInOutreachIn(BaseModel):
@@ -109,6 +110,7 @@ class LinkedInOutreachIn(BaseModel):
     message_subject: Optional[str] = Field(default=None, max_length=160)
     message_template: Optional[str] = Field(default=None, max_length=3000)
     ai_prompt: Optional[str] = Field(default=None, max_length=50000)
+    email_ai_prompt: Optional[str] = Field(default=None, max_length=50000)
 
 
 class LinkedInScheduleIn(LinkedInOutreachIn):
@@ -190,7 +192,13 @@ def _require_campaign(campaign_id: str):
 
 def _campaign_view(campaign: dict) -> dict:
     """Show saved edits right away, flagged until the next run applies them."""
-    return {**serialize(with_pending_settings(campaign)), "pending_changes": bool(campaign.get("pending_settings"))}
+    view = serialize(with_pending_settings(campaign))
+    return {
+        **view,
+        "ai_prompt": form_prompt(view.get("ai_prompt")),
+        "email_ai_prompt": email_prompt(view.get("email_ai_prompt")),
+        "pending_changes": bool(campaign.get("pending_settings")),
+    }
 
 
 def _require_lead(lead_id: str):
@@ -325,6 +333,7 @@ def _flatten_lead(doc, campaign_map=None):
     row["email_to"] = row.get("email_to") or ""
     row["email_step"] = int(row.get("email_step") or 0)
     row["email_error"] = row.get("email_error") or ""
+    row["email_subject"] = row.get("email_subject") or ""
     row["email_message"] = row.get("email_message") or ""
     row["email_history"] = row.get("email_history") or []
     row["relevance"] = row.get("relevance") or ""
@@ -341,7 +350,7 @@ def _workbook(rows, filename):
         "Original Post URL", "Business Email", "Website",
         "Business Phone", "Company LinkedIn", "Enrichment Status",
         "Outreach Company", "Form Fill Status", "Page Message", "Form Fill Detail", "AI Message",
-        "Email To", "Email Status", "Email Step", "Next Email", "Email Error", "Email Message",
+        "Email To", "Email Status", "Email Step", "Next Email", "Email Error", "Email Subject", "Email Message",
         "Relevance",
     ]
     sheet.append(headers)
@@ -377,10 +386,11 @@ def _workbook(rows, filename):
             lead.get("email_step") or "",
             str(lead.get("next_email_at") or "")[:19],
             lead.get("email_error") or "",
+            lead.get("email_subject") or "",
             lead.get("email_message") or "",
             {"relevant": "Relevant", "not_relevant": "Not relevant"}.get(lead.get("relevance"), ""),
         ])
-    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 55, 16]
+    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 16]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
@@ -413,6 +423,7 @@ def linkedin_config(user=Depends(get_current_user)):
         "email_follow_up_days": list(FOLLOW_UP_INTERVAL_DAYS),
         "email_max_sends": len(FOLLOW_UP_INTERVAL_DAYS) + 1,
         "default_ai_prompt": DEFAULT_LINKEDIN_AI_PROMPT,
+        "default_email_ai_prompt": DEFAULT_EMAIL_AI_PROMPT,
     }
 
 
@@ -449,9 +460,8 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
     if len(profile_urls) > LINKEDIN_MAX_PROFILES:
         raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} LinkedIn profiles.")
     form_fill_enabled = bool(payload.form_fill_enabled)
-    ai_prompt = (payload.ai_prompt or "").strip() or DEFAULT_LINKEDIN_AI_PROMPT
+    ai_prompt = form_prompt(payload.ai_prompt)
     email_fallback_enabled = bool(payload.email_fallback_enabled)
-    outreach_enabled = form_fill_enabled or email_fallback_enabled
     if form_fill_enabled:
         if not payload.authorized_outreach:
             raise HTTPException(400, "Confirm that you are authorized to contact these companies through their websites.")
@@ -527,7 +537,8 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
         "sender_website": payload.sender_website.strip(),
         "message_subject": (payload.message_subject or "Business enquiry").strip(),
         "message_template": payload.message_template,
-        "ai_prompt": ai_prompt if outreach_enabled else "",
+        "ai_prompt": ai_prompt if form_fill_enabled else "",
+        "email_ai_prompt": email_prompt(payload.email_ai_prompt) if email_fallback_enabled else "",
         "submission_total": 0,
         "submission_completed": 0,
         "status": "scheduled",
@@ -634,7 +645,8 @@ def _outreach_settings(campaign: dict, payload: LinkedInOutreachIn) -> dict:
     sender_website = _resume_text(payload.sender_website, campaign.get("sender_website"))
     message_subject = _resume_text(payload.message_subject, campaign.get("message_subject"), "Business enquiry")
     message_template = payload.message_template if payload.message_template is not None else (campaign.get("message_template") or "")
-    ai_prompt = _resume_text(payload.ai_prompt, campaign.get("ai_prompt"), DEFAULT_LINKEDIN_AI_PROMPT)
+    ai_prompt = form_prompt(_resume_text(payload.ai_prompt, campaign.get("ai_prompt")))
+    email_ai_prompt = email_prompt(_resume_text(payload.email_ai_prompt, campaign.get("email_ai_prompt")))
     if form_fill_enabled:
         if not authorized_outreach:
             raise HTTPException(400, "Confirm that you are authorized to contact these companies through their websites.")
@@ -667,7 +679,8 @@ def _outreach_settings(campaign: dict, payload: LinkedInOutreachIn) -> dict:
         "sender_website": sender_website,
         "message_subject": message_subject,
         "message_template": message_template,
-        "ai_prompt": ai_prompt if (form_fill_enabled or email_fallback_enabled) else (campaign.get("ai_prompt") or ""),
+        "ai_prompt": ai_prompt if form_fill_enabled else (campaign.get("ai_prompt") or ""),
+        "email_ai_prompt": email_ai_prompt if email_fallback_enabled else (campaign.get("email_ai_prompt") or ""),
     }
     if email_fallback_enabled:
         try:

@@ -315,8 +315,54 @@ def _website_reachable(url: str) -> bool:
         return False
 
 
+def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> str:
+    """Recipient, post, and sender details given to Gemini with the campaign prompt."""
+    info = lead.get("lead") or {}
+    post = lead.get("post") or {}
+    enrichment = lead.get("enrichment") or {}
+    details = [
+        ("Company to address", company or "(unknown)"),
+        ("Company website", website or "(none)"),
+        ("Post author name", info.get("name") or post.get("author_name") or "(unknown)"),
+        ("Post author designation", info.get("job_title") or enrichment.get("job_title") or "(unknown)"),
+        ("Post author LinkedIn headline", info.get("headline") or post.get("author_headline") or "(unknown)"),
+        ("Post author profile company", profile_company(lead) or "(unknown)"),
+        ("LinkedIn post content", "\n" + (post_content(lead) or "(no post content)")),
+        ("Sender name", campaign.get("sender_name") or ""),
+        ("Sender company", campaign.get("sender_company") or ""),
+        ("Sender website", campaign.get("sender_website") or ""),
+        ("Sender email", campaign.get("sender_email") or ""),
+    ]
+    return "\n".join(f"{label}: {value}" for label, value in details)
+
+
+# Repeated after the campaign prompt because Gemini tends to miss these rules in long prompts.
+FINAL_CHECK = """Before returning, check that:
+- The text is plain text with no Markdown. Write links as bare https:// URLs.
+- It only offers services listed in the campaign instructions. If the post asks for something that is not listed, do not say or imply that the sender provides it. Offer the closest listed service instead."""
+
+
+def plain_text(text: str) -> str:
+    """Turn Markdown links and bold into plain text, since forms and emails show them literally."""
+    def link(match):
+        label, url = match.group(1).strip(), match.group(2)
+        same = label.rstrip("/").lower() in (url.rstrip("/").lower(), _host(url))
+        return url if same else f"{label} ({url})"
+
+    text = re.sub(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)", link, text or "")
+    return re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text).strip()
+
+
+def website_tools(website: str):
+    if not website:
+        return None
+    from google.genai import types
+    return [types.Tool(url_context=types.UrlContext())]
+
+
 def generate_linkedin_message(lead: dict, campaign: dict, website: str, company: str) -> tuple[str, str, str]:
-    from ..default_linkedin_ai_prompt import DEFAULT_LINKEDIN_AI_PROMPT
+    """Write the contact-form message. Emails use generate_linkedin_email."""
+    from ..default_linkedin_ai_prompt import form_prompt
 
     sender = {
         "name": campaign.get("sender_name") or "",
@@ -327,8 +373,7 @@ def generate_linkedin_message(lead: dict, campaign: dict, website: str, company:
     }
     subject = campaign.get("message_subject") or "Business enquiry"
     template = campaign.get("message_template") or ""
-    ai_prompt = (campaign.get("ai_prompt") or DEFAULT_LINKEDIN_AI_PROMPT).strip()
-    content = post_content(lead)
+    ai_prompt = form_prompt(campaign.get("ai_prompt"))
     author = _text((lead.get("lead") or {}).get("name") or (lead.get("post") or {}).get("author_name"))
     fallback_name = company or author or "your team"
 
@@ -345,32 +390,20 @@ def generate_linkedin_message(lead: dict, campaign: dict, website: str, company:
         return message, status, error
 
     prompt = f"""
-Write a contact-form message for this LinkedIn lead.
+Write the outreach message for this LinkedIn lead. It will be submitted through the company's website contact form.
 
-Company to address: {company or "(unknown)"}
-Author name: {author or "(unknown)"}
-Company website: {website or "(none)"}
-LinkedIn post content:
-{content or "(no post content)"}
-
-Sender name: {sender.get("name")}
-Sender company: {sender.get("company")}
-Sender website: {sender.get("website")}
-Sender email: {sender.get("email")}
+{outreach_context(lead, campaign, website, company)}
 Message subject (for context only, do not include in output): {subject}
 
-If the post names a company, write to that company even if other profile details differ.
 Personalize from the post first. Use the website only as supporting context.
 
 Follow these campaign instructions exactly:
 {ai_prompt}
+
+{FINAL_CHECK}
 """
     try:
-        tools = None
-        if website:
-            from google.genai import types
-            tools = [types.Tool(url_context=types.UrlContext())]
-        message = _gemini_generate(prompt, tools=tools)
+        message = plain_text(_gemini_generate(prompt, tools=website_tools(website)))
         if not message:
             raise RuntimeError("Gemini returned an empty message.")
         return message[:3000], "generated", ""
