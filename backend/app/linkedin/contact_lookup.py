@@ -1,8 +1,11 @@
 """Find company/person contact details when Other information has no email.
 
-Uses the Apify actor peakydev/leads-scraper (Email & Phone Finder). A row needs
-a LinkedIn profile URL, or a name plus company website. Results are stored on
-the lead so Other information can show the email and phone.
+Leads without an email go through the lookup actors in order, and only those
+still missing one move on:
+1. Harvest profile scraper in email search mode: needs a LinkedIn profile URL.
+2. peakydev/leads-scraper: needs a LinkedIn profile URL, or a name plus company
+   website. It also returns phone numbers.
+Results are stored on the lead so Other information can show them.
 """
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Callable, Optional
 from urllib.parse import quote, urlparse
 
-from ..config import APIFY_API_TOKEN, LINKEDIN_LEADS_SCRAPER_ACTOR_ID
+from ..config import APIFY_API_TOKEN, LINKEDIN_EMAIL_SEARCH_ACTOR_ID, LINKEDIN_LEADS_SCRAPER_ACTOR_ID
 from ..providers.apify import APIFY_API_BASE, _auth_headers, _http_client, _request_with_retries
 from ..providers.linkedin_apify import actor_configured, run_actor
 from .enrichment import _public_email, _website
@@ -26,7 +29,11 @@ logger = logging.getLogger("leadpilot.linkedin.contact_lookup")
 
 STANDBY_URL = "https://peakydev--leads-scraper.apify.actor"
 STANDBY_TIMEOUT_SECONDS = 180
-LOOKUP_DONE = ("found", "not_found", "skipped")
+HARVEST_EMAIL_MODE = "Profile details + email search ($10 per 1k)"
+# Names saved in enrichment.source, in lookup order.
+HARVEST_EMAIL = "harvest_email"
+LEADS_SCRAPER = "leads_scraper"
+LOOKUP_SOURCES = (HARVEST_EMAIL, LEADS_SCRAPER)
 
 CancelCheck = Optional[Callable[[], bool]]
 
@@ -48,11 +55,18 @@ def stored_other_info_email(lead: dict) -> str:
     ]) or ""
 
 
-def needs_contact_lookup(lead: dict) -> bool:
-    if stored_other_info_email(lead):
-        return False
-    status = _text((lead.get("enrichment") or {}).get("contact_lookup_status")).lower()
-    return status not in LOOKUP_DONE
+def tried_lookups(lead: dict) -> list[str]:
+    """Lookup actors that already gave an answer for this lead."""
+    enrichment = lead.get("enrichment") or {}
+    tried = enrichment.get("contact_lookup_tried")
+    if tried is None:
+        # Leads saved before Harvest email search was added were only looked up by peakydev.
+        return [LEADS_SCRAPER] if enrichment.get("contact_lookup_status") in ("found", "not_found") else []
+    return list(tried)
+
+
+def needs_contact_lookup(lead: dict, source: str) -> bool:
+    return not stored_other_info_email(lead) and source not in tried_lookups(lead)
 
 
 def split_person_name(name: str) -> tuple[str, str]:
@@ -157,7 +171,9 @@ def match_lookup_result(row: dict, indexed: dict) -> dict:
     return {}
 
 
-def apply_contact_result(lead: dict, result: dict, status: str) -> dict:
+def apply_contact_result(lead: dict, result: dict, source: str) -> dict:
+    """Store one actor's answer, which may be empty."""
+    tried = tried_lookups(lead)
     enrichment = dict(lead.get("enrichment") or {})
     email = _public_email(result.get("email") or "")
     phone = clean_phone(result.get("phone") or "")
@@ -167,15 +183,70 @@ def apply_contact_result(lead: dict, result: dict, status: str) -> dict:
     if phone and not clean_phone(enrichment.get("business_phone") or ""):
         enrichment["business_phone"] = phone
     sources = [part.strip() for part in _text(enrichment.get("source")).split(",") if part.strip()]
-    if (email or phone) and "leads_scraper" not in sources:
-        sources.append("leads_scraper")
+    if (email or phone) and source not in sources:
+        sources.append(source)
     enrichment["source"] = ", ".join(sources) if sources else enrichment.get("source")
     if email or phone:
         enrichment["status"] = "enriched"
-    enrichment["contact_lookup_status"] = status
-    enrichment["contact_lookup_actor"] = LINKEDIN_LEADS_SCRAPER_ACTOR_ID
+    enrichment["contact_lookup_status"] = "found" if email else "not_found"
+    enrichment["contact_lookup_tried"] = tried + [source]
     lead["enrichment"] = enrichment
     return lead
+
+
+def _set_lookup_status(lead: dict, status: str):
+    lead["enrichment"] = {**(lead.get("enrichment") or {}), "contact_lookup_status": status}
+
+
+def _best_harvest_email(emails) -> str:
+    """Prefer valid emails, then risky ones (the mail server cannot confirm the mailbox)."""
+    usable = [
+        item for item in emails or []
+        if isinstance(item, dict) and _text(item.get("status")).lower() != "invalid" and item.get("deliverable") is not False
+    ]
+    usable.sort(key=lambda item: (_text(item.get("status")).lower() == "valid", item.get("qualityScore") or 0), reverse=True)
+    return _public_email(usable) or ""
+
+
+def lookup_harvest_email(rows: list[dict], should_cancel: CancelCheck = None) -> list[Optional[dict]]:
+    """Return one result per row: {} when nothing was found, None when the lookup failed."""
+    # One search per person, even when they wrote several posts.
+    urls = list(dict.fromkeys(row["linkedin_url"] for row in rows))
+    try:
+        items = run_actor(
+            LINKEDIN_EMAIL_SEARCH_ACTOR_ID,
+            {"profileScraperMode": HARVEST_EMAIL_MODE, "queries": urls},
+            should_cancel=should_cancel,
+        ).get("items") or []
+    except Exception:
+        logger.exception("Harvest email search failed")
+        return [None] * len(rows)
+    if not items:
+        logger.warning("Harvest email search returned no profiles")
+        return [None] * len(rows)
+    emails = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        # The profile's own URL can differ from the one we sent, so index both.
+        query = item.get("originalQuery")
+        sent = query.get("query") if isinstance(query, dict) else ""
+        for url in (item.get("linkedinUrl"), sent):
+            slug = profile_slug(url or "")
+            if slug:
+                emails[slug] = _best_harvest_email(item.get("emails"))
+    return [{"email": emails.get(profile_slug(row["linkedin_url"])) or ""} for row in rows]
+
+
+def lookup_leads_scraper(rows: list[dict], should_cancel: CancelCheck = None) -> list[Optional[dict]]:
+    """Return one result per row: {} when nothing was found, None when the lookup failed."""
+    try:
+        items = run_leads_scraper(build_lookup_csv(rows), should_cancel=should_cancel)
+    except Exception:
+        logger.exception("Leads scraper contact lookup failed")
+        return [None] * len(rows)
+    indexed = index_lookup_results(items)
+    return [match_lookup_result(row, indexed) for row in rows]
 
 
 def _upload_lookup_csv(csv_text: str) -> tuple[str, str]:
@@ -261,46 +332,53 @@ def run_leads_scraper(csv_text: str, should_cancel: CancelCheck = None) -> list[
 
 
 def fill_missing_contacts(leads: list[dict], should_cancel: CancelCheck = None) -> dict:
-    """Look up email/phone for leads whose Other information has no email."""
-    pending = []
-    rows = []
+    """Send leads without an email through each lookup actor, in order."""
+    steps = (
+        (HARVEST_EMAIL, LINKEDIN_EMAIL_SEARCH_ACTOR_ID, lookup_harvest_email),
+        (LEADS_SCRAPER, LINKEDIN_LEADS_SCRAPER_ACTOR_ID, lookup_leads_scraper),
+    )
+    missing = []
     for lead in leads:
-        if not needs_contact_lookup(lead):
+        if stored_other_info_email(lead):
             continue
         row = lead_lookup_row(lead)
-        if not row:
-            apply_contact_result(lead, {}, "skipped")
+        if row:
+            missing.append((lead, row))
+        else:
+            _set_lookup_status(lead, "skipped")
+
+    looked_up = set()
+    failed = set()
+    for source, actor_id, lookup in steps:
+        if should_cancel and should_cancel():
+            break
+        if not actor_configured(actor_id):
+            logger.info("Skipping the %s contact lookup because it is not configured.", source)
             continue
-        pending.append(lead)
-        rows.append(row)
+        batch = [
+            (lead, row) for lead, row in missing
+            if needs_contact_lookup(lead, source) and (row["linkedin_url"] or source != HARVEST_EMAIL)
+        ]
+        if not batch:
+            continue
+        results = lookup([row for _, row in batch], should_cancel=should_cancel)
+        for (lead, _), result in zip(batch, results):
+            looked_up.add(id(lead))
+            if result is None:
+                failed.add(id(lead))
+            else:
+                apply_contact_result(lead, result, source)
+        found = sum(bool(stored_other_info_email(lead)) for lead, _ in batch)
+        logger.info("Contact lookup %s: found %d of %d emails", source, found, len(batch))
 
-    if not pending:
-        return {"looked_up": 0, "found": 0}
-
-    if not actor_configured(LINKEDIN_LEADS_SCRAPER_ACTOR_ID):
-        logger.warning("Skipping contact lookup because APIFY_API_TOKEN or the leads scraper actor is not configured.")
-        for lead in pending:
-            apply_contact_result(lead, {}, "failed")
-        return {"looked_up": 0, "found": 0}
-
-    try:
-        items = run_leads_scraper(build_lookup_csv(rows), should_cancel=should_cancel)
-    except Exception:
-        logger.exception("Leads scraper contact lookup failed")
-        for lead in pending:
-            apply_contact_result(lead, {}, "failed")
-        return {"looked_up": len(pending), "found": 0}
-
-    indexed = index_lookup_results(items)
-    found = 0
-    for lead, row in zip(pending, rows):
-        result = match_lookup_result(row, indexed)
-        status = "found" if result.get("email") or result.get("phone") else "not_found"
-        apply_contact_result(lead, result, status)
-        if status == "found":
-            found += 1
-    logger.info("Contact lookup filled %d of %d leads missing an Other information email", found, len(pending))
-    return {"looked_up": len(pending), "found": found}
+    for lead, _ in missing:
+        # A failed actor is not marked as tried, so the next run tries it again.
+        if id(lead) in failed and not stored_other_info_email(lead):
+            _set_lookup_status(lead, "failed")
+    return {
+        "looked_up": len(looked_up),
+        "found": sum(bool(stored_other_info_email(lead)) for lead, _ in missing),
+    }
 
 
 def persist_contact_fields(lead: dict):

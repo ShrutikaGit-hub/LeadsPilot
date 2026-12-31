@@ -191,6 +191,21 @@ def test_email_fallback_and_retry(monkeypatch):
     assert generate_linkedin_email(unsent, campaign, "", "Acme", 1) == ("SEO", "Hi", "reused", "")
 
 
+def test_lead_times_are_marked_utc():
+    from datetime import datetime
+    from app.linkedin.routes import serialize
+
+    row = serialize({
+        "_id": "lead",
+        "email_sent_at": datetime(2026, 12, 31, 3, 58),
+        "next_email_at": datetime(2027, 1, 2, 3, 58),
+        "email_history": [{"step": 1, "sent_at": datetime(2026, 12, 31, 3, 58)}],
+    })
+    assert row["email_sent_at"].endswith("+00:00")
+    assert row["next_email_at"].endswith("+00:00")
+    assert row["email_history"][0]["sent_at"].endswith("+00:00")
+
+
 def test_prompt_defaults():
     assert form_prompt("") == DEFAULT_LINKEDIN_AI_PROMPT
     assert form_prompt(" My prompt ") == "My prompt"
@@ -200,6 +215,7 @@ def test_prompt_defaults():
 
 if __name__ == "__main__":
     test_split_email()
+    test_lead_times_are_marked_utc()
     test_prompt_defaults()
     test_default_follow_up_sequence_is_two_two_one()
     test_parse_follow_up_days()

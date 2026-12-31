@@ -15,7 +15,7 @@ from ..config import GEMINI_API_KEY
 from ..db import linkedin_campaigns, linkedin_leads
 from ..default_linkedin_ai_prompt import email_prompt
 from ..services import EMAIL_RE, crawl_website
-from .contact_lookup import fill_and_save_missing_contacts, stored_other_info_email
+from .contact_lookup import LOOKUP_SOURCES, fill_and_save_missing_contacts, stored_other_info_email
 from .dedupe import visible
 from .enrichment import SKIP_EMAIL_MARKERS, _public_email
 from .outreach import (
@@ -199,8 +199,9 @@ def resolve_recipient_email(lead: dict) -> dict:
 
     stored_email = _usable_email(stored)
     lookup_source = _text((lead.get("enrichment") or {}).get("source"))
-    if stored_email and "leads_scraper" in lookup_source:
-        return {"email": stored_email, "source": "leads_scraper"}
+    for name in LOOKUP_SOURCES:
+        if stored_email and name in lookup_source:
+            return {"email": stored_email, "source": name}
     if stored_email and (not company or not profile or companies_match(company, profile)):
         return {"email": stored_email, "source": "enrichment"}
     return {"email": "", "source": ""}
@@ -474,7 +475,7 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
             "email_source": source,
             "email_sequence_active": False,
             "next_email_at": None,
-            "email_error": "No public email was found in Other information, the LinkedIn post, the company website, or the leads scraper.",
+            "email_error": "No public email was found in Other information, the LinkedIn post, the company website, or the email lookup actors.",
         }
         _save_email(lead_id, result)
         return result

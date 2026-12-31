@@ -116,6 +116,10 @@ LINKEDIN_ENRICHMENT_ACTOR_ID = _env_str(
     "LINKEDIN_ENRICHMENT_ACTOR_ID", "harvestapi~linkedin-profile-scraper"
 )
 LINKEDIN_COMPANY_ACTOR_ID = _env_str("LINKEDIN_COMPANY_ACTOR_ID", "harvestapi~linkedin-company")
+# Leads still missing an email go to these in order. Leave an ID blank to skip that step.
+LINKEDIN_EMAIL_SEARCH_ACTOR_ID = _env_str(
+    "LINKEDIN_EMAIL_SEARCH_ACTOR_ID", "harvestapi~linkedin-profile-scraper"
+)
 LINKEDIN_LEADS_SCRAPER_ACTOR_ID = _env_str("LINKEDIN_LEADS_SCRAPER_ACTOR_ID", "peakydev/leads-scraper")
 LINKEDIN_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_MAX_COMMENTS", "1000")))
 LINKEDIN_DEFAULT_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_DEFAULT_MAX_COMMENTS", "20")))

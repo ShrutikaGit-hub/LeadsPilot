@@ -48,7 +48,7 @@ The sidebar has a separate **LinkedIn Leads** section. LinkedIn campaigns and le
 
 When contact-form filling is enabled, the campaign continues after lead collection. For each lead it uses a website already stored in Other information when available. If the post names a different company than the author's profile, the company in the post is used. If no website is stored, Gemini looks up the official site from the post content and company name. Playwright then finds the contact form, Gemini writes a message from the post, and the form is filled. CAPTCHA and unsupported forms are skipped. Each lead shows a form-fill status in the leads table.
 
-If Other information has no email after the usual profile and website enrichment, LeadPilot looks up that lead with the Apify actor `peakydev/leads-scraper` and stores any email or phone it finds.
+If Other information has no email after the usual profile and website enrichment, LeadPilot tries two Apify actors in order: the Harvest profile scraper in email search mode (by LinkedIn profile URL), then `peakydev/leads-scraper` for the leads still missing an email. Harvest emails marked "risky" are used too, so some may bounce. Each lead is looked up once per actor; a failed lookup is retried on the next run.
 
 Optional email outreach: LeadPilot can email every lead. It looks for a public email in the LinkedIn post, then on the company website, and Gemini can search those sources when a plain crawl misses an address. If Other information still has no email, it uses the leads scraper result. The first email is sent immediately. Follow-up delays are set on the campaign form and default to 2 days, then 2 days, then 1 day. Any follow-up sequence of whole days is allowed. Form messages and emails have separate AI prompts on the campaign form; the email prompt also writes the subject, and follow-ups keep the first email's subject. Defaults are in `backend/app/default_linkedin_ai_prompt.py`. SMTP must be configured. Replies go to the campaign sender email. Cancelled campaigns are not emailed.
 
@@ -61,7 +61,8 @@ Set these in `backend/.env` (the Apify token stays on the backend):
 - `APIFY_API_TOKEN` (already used by Website Leads)
 - `LINKEDIN_APIFY_ACTOR_ID=khadinakbar/linkedin-user-comments-reactions-scraper` (up to 2,000 comments per profile; post content is a preview of about 280 characters)
 - Optional: `LINKEDIN_ENRICHMENT_ACTOR_ID` and `LINKEDIN_COMPANY_ACTOR_ID`
-- `LINKEDIN_LEADS_SCRAPER_ACTOR_ID=peakydev/leads-scraper` (used when Other information has no email)
+- `LINKEDIN_EMAIL_SEARCH_ACTOR_ID=harvestapi~linkedin-profile-scraper` (first lookup when Other information has no email, about $0.01 per profile searched; blank skips it)
+- `LINKEDIN_LEADS_SCRAPER_ACTOR_ID=peakydev/leads-scraper` (second lookup; blank skips it)
 
 LinkedIn campaigns use the same Redis/Celery discovery worker as Website Leads. Contact-form filling uses the browser worker. Start both workers before creating a LinkedIn campaign with form filling enabled.
 

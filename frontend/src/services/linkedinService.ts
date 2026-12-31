@@ -75,6 +75,7 @@ export type LinkedInLead = {
   form_submit_status?: string | null
   form_submit_message?: string | null
   email_to?: string | null
+  email_source?: string | null
   email_status?: string | null
   email_step?: number | null
   email_error?: string | null
@@ -217,6 +218,19 @@ export function formFillStatusLabel(status?: string | null) {
   if (value === 'queued') return 'Queued'
   if (value === 'not_requested') return 'Not requested'
   return value.split('_').join(' ')
+}
+
+export function emailSourceLabel(source?: string | null) {
+  const value = (source || '').trim()
+  if (value === 'post') return 'LinkedIn post'
+  if (value === 'website_crawl') return 'Company website'
+  if (value === 'ai_post') return 'Gemini search, LinkedIn post'
+  if (value === 'ai_website') return 'Gemini search, company website'
+  if (value === 'ai') return 'Gemini search'
+  if (value === 'harvest_email') return 'Harvest email search'
+  if (value === 'leads_scraper') return 'Peakydev leads scraper'
+  if (value === 'enrichment') return 'Profile enrichment'
+  return value ? value.split('_').join(' ') : ''
 }
 
 export function emailStatusLabel(status?: string | null, step?: number | null, max = 4) {

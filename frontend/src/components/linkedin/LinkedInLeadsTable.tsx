@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, Globe2, Mail, Phone, UserRound, X } from 'lucide-react'
-import { emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
+import { emailSourceLabel, emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from '../LeadCells'
+
+function parseApiDate(value: string) {
+  const text = value.trim()
+  // Saved times are UTC. A string with no timezone would otherwise be read as local time.
+  const normalized = text.includes('T') && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? `${text}Z` : text
+  return new Date(normalized)
+}
 
 function formatDate(value?: string | null) {
   if (!value) return '—'
-  const date = new Date(value)
+  const date = parseApiDate(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
 }
 
@@ -25,22 +32,24 @@ function emailBody(lead: LinkedInLead) {
 
 function formatDateTime(value?: string | null) {
   if (!value) return ''
-  const date = new Date(value)
+  const date = parseApiDate(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 }
 
 function EmailCell({ lead, onView }: { lead: LinkedInLead; onView: () => void }) {
   const status = lead.email_status || 'not_requested'
+  const source = emailSourceLabel(lead.email_source)
   const parts = [
     lead.email_to?.trim() || '',
+    source ? `From: ${source}` : '',
     lead.email_error?.trim() || '',
     lead.email_sequence_active && lead.next_email_at ? `Next ${formatDateTime(lead.next_email_at)}` : '',
   ].filter(Boolean)
   const canView = Boolean(emailBody(lead) || lead.email_to || lead.email_history?.length)
   return <div className="mergedStatusCell">
     <span className={`pill ${emailStatusPillClass(status)}`}>{emailStatusLabel(status, lead.email_step)}</span>
-    {parts.length > 0 && <ExpandableText content={parts.join('\n')} lines={3} className="compactCell" />}
+    {parts.length > 0 && <ExpandableText content={parts.join('\n')} lines={4} className="compactCell" />}
     {canView && <button type="button" className="aiMessageBtn" onClick={onView}>View email</button>}
   </div>
 }
@@ -132,6 +141,7 @@ function EmailModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void
       </div>
       <div className="emailPreviewMeta">
         <p><b>To:</b> {lead.email_to || '—'}</p>
+        {emailSourceLabel(lead.email_source) && <p><b>Found in:</b> {emailSourceLabel(lead.email_source)}</p>}
         {lead.email_subject && <p><b>Subject:</b> {lead.email_subject}</p>}
         <p><b>Status:</b> {emailStatusLabel(lead.email_status, lead.email_step)}</p>
         {lead.email_sent_at && <p><b>Last sent:</b> {formatDateTime(lead.email_sent_at)}</p>}

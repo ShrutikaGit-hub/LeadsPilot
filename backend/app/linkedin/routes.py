@@ -149,16 +149,21 @@ def _campaign_profiles(campaign: dict) -> list[str]:
     return [url for url in urls if url]
 
 
+def _utc_iso(value: datetime) -> str:
+    # PyMongo returns naive UTC datetimes. Mark them so the browser converts to local time.
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
 def serialize(doc):
     if not doc:
         return doc
     item = dict(doc)
     item["id"] = str(item.pop("_id", ""))
     for key, value in list(item.items()):
-        if key in ("next_run_at", "last_run_at") and isinstance(value, datetime) and value.tzinfo is None:
-            item[key] = value.replace(tzinfo=timezone.utc).isoformat()
-        elif hasattr(value, "isoformat"):
-            item[key] = value.isoformat()
+        if isinstance(value, datetime):
+            item[key] = _utc_iso(value)
         elif isinstance(value, (dict, list)):
             item[key] = serialize_nested(value)
     item.pop("raw", None)
@@ -170,6 +175,8 @@ def serialize_nested(value):
         return {k: serialize_nested(v) for k, v in value.items() if k != "raw"}
     if isinstance(value, list):
         return [serialize_nested(v) for v in value]
+    if isinstance(value, datetime):
+        return _utc_iso(value)
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return value
