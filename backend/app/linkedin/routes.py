@@ -252,6 +252,7 @@ def _lead_query(
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
+    email_status: Optional[str] = None,
 ):
     query: dict = visible()
     if relevance == "unmarked":
@@ -293,6 +294,18 @@ def _lead_query(
             query["form_submit_status"] = {"$in": list(SUCCESS_FORM_STATUSES)}
         else:
             query["form_submit_status"] = form_submit_status
+    if email_status:
+        if email_status == "not_requested":
+            query["$and"] = list(query.get("$and") or []) + [{
+                "$or": [
+                    {"email_status": {"$in": [None, "", "not_requested"]}},
+                    {"email_status": {"$exists": False}},
+                ]
+            }]
+        elif email_status == "queued":
+            query["email_status"] = {"$in": ["queued", "sending"]}
+        else:
+            query["email_status"] = email_status
     created = {}
     start = _parse_day(from_date)
     end = _parse_day(to_date, end=True)
@@ -852,6 +865,7 @@ def campaign_results(
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
+    email_status: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
@@ -859,7 +873,7 @@ def campaign_results(
     campaign = _require_campaign(campaign_id)
     query = _lead_query(
         campaign_id, q, enrichment_status, form_submit_status,
-        profiles=profiles, relevance=relevance, industry=industry,
+        profiles=profiles, relevance=relevance, industry=industry, email_status=email_status,
     )
     total = linkedin_leads.count_documents(query)
     skip = (page - 1) * page_size
@@ -896,13 +910,14 @@ def list_leads(
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
+    email_status: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
     query = _lead_query(
         campaign_id, q, enrichment_status, form_submit_status, from_date, to_date,
-        profiles, relevance, industry,
+        profiles, relevance, industry, email_status,
     )
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
@@ -927,11 +942,12 @@ def export_leads(
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
+    email_status: Optional[str] = None,
     user=Depends(get_current_user),
 ):
     query = _lead_query(
         campaign_id, q, enrichment_status, form_submit_status, from_date, to_date,
-        profiles, relevance, industry,
+        profiles, relevance, industry, email_status,
     )
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}

@@ -35,6 +35,7 @@ export default function LinkedInWorkspace({
   const [campaignPage, setCampaignPage] = useState(1)
   const [campaignSearch, setCampaignSearch] = useState('')
   const [campaignFormStatus, setCampaignFormStatus] = useState('')
+  const [campaignEmailStatus, setCampaignEmailStatus] = useState('')
   const [campaignRelevance, setCampaignRelevance] = useState('')
   const [campaignIndustry, setCampaignIndustry] = useState('')
   const [campaignProfiles, setCampaignProfiles] = useState<string[]>([])
@@ -48,6 +49,7 @@ export default function LinkedInWorkspace({
   const [search, setSearch] = useState('')
   const [campaignFilter, setCampaignFilter] = useState('')
   const [formStatus, setFormStatus] = useState('')
+  const [emailStatus, setEmailStatus] = useState('')
   const [relevance, setRelevance] = useState('')
   const [industry, setIndustry] = useState('')
   const [fromDate, setFromDate] = useState('')
@@ -89,6 +91,7 @@ export default function LinkedInWorkspace({
     })
     if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
     if (campaignFormStatus) params.set('form_submit_status', campaignFormStatus)
+    if (campaignEmailStatus) params.set('email_status', campaignEmailStatus)
     if (campaignRelevance) params.set('relevance', campaignRelevance)
     if (campaignIndustry) params.set('industry', campaignIndustry)
     if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
@@ -112,6 +115,7 @@ export default function LinkedInWorkspace({
     if (campaignFilter) params.set('campaign_id', campaignFilter)
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (formStatus) params.set('form_submit_status', formStatus)
+    if (emailStatus) params.set('email_status', emailStatus)
     if (relevance) params.set('relevance', relevance)
     if (industry) params.set('industry', industry)
     if (fromDate) params.set('from_date', fromDate)
@@ -134,11 +138,11 @@ export default function LinkedInWorkspace({
       return
     }
     if (selectedId) loadCampaignLeads(selectedId)
-  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignIndustry, campaignProfiles])
+  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignFormStatus, campaignEmailStatus, campaignRelevance, campaignIndustry, campaignProfiles])
 
   useEffect(() => {
     if (tab === 'linkedin-leads') loadAllLeads(page)
-  }, [tab, page, search, campaignFilter, allProfiles, formStatus, relevance, industry, fromDate, toDate])
+  }, [tab, page, search, campaignFilter, allProfiles, formStatus, emailStatus, relevance, industry, fromDate, toDate])
 
   useEffect(() => { setProfileOptions([]) }, [campaignsTab, tab, selectedId, campaignFilter])
 
@@ -162,13 +166,14 @@ export default function LinkedInWorkspace({
       if (tab === 'linkedin-leads') loadAllLeads(page)
     }, active ? 8000 : 60000)
     return () => window.clearInterval(timer)
-  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignIndustry, campaignProfiles, search, campaignFilter, allProfiles, formStatus, relevance, industry, fromDate, toDate])
+  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignEmailStatus, campaignRelevance, campaignIndustry, campaignProfiles, search, campaignFilter, allProfiles, formStatus, emailStatus, relevance, industry, fromDate, toDate])
 
   function selectCampaign(id: string) {
     setSelectedId(id)
     setCampaignPage(1)
     setCampaignSearch('')
     setCampaignFormStatus('')
+    setCampaignEmailStatus('')
     setCampaignRelevance('')
     setCampaignIndustry('')
     setCampaignProfiles([])
@@ -292,6 +297,7 @@ export default function LinkedInWorkspace({
     const params = new URLSearchParams({ campaign_id: id })
     if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
     if (campaignFormStatus) params.set('form_submit_status', campaignFormStatus)
+    if (campaignEmailStatus) params.set('email_status', campaignEmailStatus)
     if (campaignRelevance) params.set('relevance', campaignRelevance)
     if (campaignIndustry) params.set('industry', campaignIndustry)
     if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
@@ -308,6 +314,7 @@ export default function LinkedInWorkspace({
     if (campaignFilter) params.set('campaign_id', campaignFilter)
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (formStatus) params.set('form_submit_status', formStatus)
+    if (emailStatus) params.set('email_status', emailStatus)
     if (relevance) params.set('relevance', relevance)
     if (industry) params.set('industry', industry)
     if (fromDate) params.set('from_date', fromDate)
@@ -349,6 +356,7 @@ export default function LinkedInWorkspace({
       onPage={setCampaignPage}
       search={campaignSearch}
       formStatus={campaignFormStatus}
+      emailStatus={campaignEmailStatus}
       relevance={campaignRelevance}
       industry={campaignIndustry}
       onRelevance={value => { setCampaignRelevance(value); setCampaignPage(1) }}
@@ -365,6 +373,7 @@ export default function LinkedInWorkspace({
       onSelect={selectCampaign}
       onSearch={value => { setCampaignSearch(value); setCampaignPage(1) }}
       onFormStatus={value => { setCampaignFormStatus(value); setCampaignPage(1) }}
+      onEmailStatus={value => { setCampaignEmailStatus(value); setCampaignPage(1) }}
       onRetry={retry}
       onCancel={cancel}
       onSchedule={toggleSchedule}
@@ -385,6 +394,7 @@ export default function LinkedInWorkspace({
       profiles={allProfiles}
       onProfiles={values => { setAllProfiles(values); setPage(1) }}
       formStatus={formStatus}
+      emailStatus={emailStatus}
       relevance={relevance}
       industry={industry}
       onRelevance={value => { setRelevance(value); setPage(1) }}
@@ -395,6 +405,7 @@ export default function LinkedInWorkspace({
       onSearch={value => { setSearch(value); setPage(1) }}
       onCampaignId={value => { setCampaignFilter(value); setAllProfiles([]); setPage(1) }}
       onFormStatus={value => { setFormStatus(value); setPage(1) }}
+      onEmailStatus={value => { setEmailStatus(value); setPage(1) }}
       onFromDate={value => { setFromDate(value); setPage(1) }}
       onToDate={value => { setToDate(value); setPage(1) }}
       onPage={setPage}

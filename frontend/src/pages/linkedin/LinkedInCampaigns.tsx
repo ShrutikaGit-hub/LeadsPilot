@@ -14,6 +14,15 @@ const FORM_STATUS_OPTIONS = [
   { value: 'no_website', label: 'No website' },
   { value: 'not_requested', label: 'Not requested' },
 ]
+const EMAIL_STATUS_OPTIONS = [
+  { value: 'sent', label: 'Sent' },
+  { value: 'queued', label: 'Queued' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'no_email', label: 'No email' },
+  { value: 'skipped', label: 'Skipped' },
+  { value: 'stopped', label: 'Stopped' },
+  { value: 'not_requested', label: 'Not requested' },
+]
 
 export default function LinkedInCampaigns({
   campaigns,
@@ -26,6 +35,7 @@ export default function LinkedInCampaigns({
   onPage,
   search,
   formStatus,
+  emailStatus,
   relevance,
   industry,
   profileOptions,
@@ -35,6 +45,7 @@ export default function LinkedInCampaigns({
   onSelect,
   onSearch,
   onFormStatus,
+  onEmailStatus,
   onRelevance,
   onIndustry,
   onMarkLead,
@@ -56,6 +67,7 @@ export default function LinkedInCampaigns({
   onPage: (value: number) => void
   search: string
   formStatus: string
+  emailStatus: string
   relevance: string
   industry: string
   profileOptions: LinkedInProfileOption[]
@@ -65,6 +77,7 @@ export default function LinkedInCampaigns({
   onSelect: (id: string) => void
   onSearch: (value: string) => void
   onFormStatus: (value: string) => void
+  onEmailStatus: (value: string) => void
   onRelevance: (value: string) => void
   onIndustry: (value: string) => void
   onMarkLead: (lead: LinkedInLead, relevance: LeadRelevance) => void
@@ -76,9 +89,9 @@ export default function LinkedInCampaigns({
   onEditCampaign: (campaign: LinkedInCampaign) => void
   onDelete: (campaign: LinkedInCampaign) => void
 }) {
-  const filtersActive = Boolean(search || formStatus || relevance || industry || profiles.length)
+  const filtersActive = Boolean(search || formStatus || emailStatus || relevance || industry || profiles.length)
   const pages = Math.max(1, Math.ceil(total / pageSize))
-  return <div className="campaignWorkspace">
+  return <div className="campaignWorkspace linkedinCampaignWorkspace">
     <section className="panel campaignListPanel">
       <div className="panelHead"><div><h2>All campaigns</h2><p>Select a campaign to open it.</p></div><button className="fancyBtn export" onClick={onRefresh}><RefreshCw size={15} /> Refresh</button></div>
       {campaigns.length === 0 ? <div className="empty"><h3>No campaigns yet</h3><p>Create a LinkedIn campaign first.</p></div> : <div className="campaignItems">{campaigns.map(campaign => (
@@ -91,7 +104,7 @@ export default function LinkedInCampaigns({
         </button>
       ))}</div>}
     </section>
-    <section className="panel campaignLeadsPanel">
+    <section className="panel campaignLeadsPanel linkedinLeadsPanel">
       <div className="panelHead">
         <div>
           <h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2>
@@ -121,40 +134,46 @@ export default function LinkedInCampaigns({
           {(selectedCampaign.target_profile_urls || []).map(url => <a key={url} href={url} target="_blank" rel="noreferrer" title={url}>{profileOptions.find(o => o.value === profileSlug(url).toLowerCase())?.label || profileSlug(url)}</a>)}
         </div>
       </details>}
-      {selectedCampaign && <div className="filterRow">
+      {selectedCampaign && <div className="filterRow linkedinFilterRow">
         <label className="inlineField searchField"><Search size={14} />
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" aria-label="Lead search" />
         </label>
         <ProfileFilter key={selectedCampaign.id} options={profileOptions} selected={profiles} onChange={onProfiles} />
-        <label className="inlineField">Form fill
-          <select value={formStatus} onChange={e => onFormStatus(e.target.value)}>
-            <option value="">All</option>
+        <label className="inlineField">
+          <select aria-label="Form fill" value={formStatus} onChange={e => onFormStatus(e.target.value)}>
+            <option value="">Form fill</option>
             {FORM_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
-        <label className="inlineField">Relevance
-          <select value={relevance} onChange={e => onRelevance(e.target.value)}>
-            <option value="">All</option>
+        <label className="inlineField">
+          <select aria-label="Email sending" value={emailStatus} onChange={e => onEmailStatus(e.target.value)}>
+            <option value="">Email</option>
+            {EMAIL_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="inlineField">
+          <select aria-label="Relevance" value={relevance} onChange={e => onRelevance(e.target.value)}>
+            <option value="">Relevance</option>
             <option value="relevant">Relevant</option>
             <option value="not_relevant">Not relevant</option>
             <option value="unmarked">Not marked</option>
           </select>
         </label>
-        <label className="inlineField">Category
-          <select className="categorySelect" value={industry} onChange={e => onIndustry(e.target.value)}>
-            <option value="">All</option>
+        <label className="inlineField">
+          <select className="categorySelect" aria-label="Category" value={industry} onChange={e => onIndustry(e.target.value)}>
+            <option value="">Category</option>
             {INDUSTRY_CATEGORIES.map(option => <option key={option.id} value={String(option.id)}>{option.label}</option>)}
             <option value="uncategorized">Uncategorized</option>
           </select>
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onFormStatus(''); onRelevance(''); onIndustry(''); onProfiles([]) }}>Clear</button>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onFormStatus(''); onEmailStatus(''); onRelevance(''); onIndustry(''); onProfiles([]) }}>Clear</button>
         <small className="filterCount">{leads.length} of {total}</small>
       </div>}
       {selectedCampaign
         ? (leads.length === 0 && !filtersActive && selectedCampaign.status === 'scheduled'
           ? <div className="empty compact"><h3>Waiting for the first run</h3><p>{selectedCampaign.schedule_enabled ? `${scheduleLabel(selectedCampaign)}. Leads will appear here after that run.` : 'Resume the schedule or use Run now to collect leads.'}</p></div>
           : leads.length === 0 && filtersActive
-          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different name, post content, profile, category, form-fill status, or relevance.</p></div>
+          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different name, post content, profile, category, form-fill status, email status, or relevance.</p></div>
           : <LinkedInLeadsTable leads={leads} onMark={onMarkLead} />)
         : <div className="empty compact"><Users size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
       {selectedCampaign && pages > 1 && <div className="paginationBar">

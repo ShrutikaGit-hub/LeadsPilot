@@ -12,6 +12,7 @@ export default function LinkedInLeads({
   search,
   campaignId,
   formStatus,
+  emailStatus,
   relevance,
   industry,
   profileOptions,
@@ -22,6 +23,7 @@ export default function LinkedInLeads({
   onSearch,
   onCampaignId,
   onFormStatus,
+  onEmailStatus,
   onRelevance,
   onIndustry,
   onMarkLead,
@@ -38,6 +40,7 @@ export default function LinkedInLeads({
   search: string
   campaignId: string
   formStatus: string
+  emailStatus: string
   relevance: string
   industry: string
   profileOptions: LinkedInProfileOption[]
@@ -48,6 +51,7 @@ export default function LinkedInLeads({
   onSearch: (value: string) => void
   onCampaignId: (value: string) => void
   onFormStatus: (value: string) => void
+  onEmailStatus: (value: string) => void
   onRelevance: (value: string) => void
   onIndustry: (value: string) => void
   onMarkLead: (lead: LinkedInLead, relevance: LeadRelevance) => void
@@ -56,24 +60,25 @@ export default function LinkedInLeads({
   onPage: (value: number) => void
   onExport: () => void
 }) {
-  const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || relevance || industry || fromDate || toDate)
+  const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || emailStatus || relevance || industry || fromDate || toDate)
   const pages = Math.max(1, Math.ceil(total / pageSize))
-  return <section className="panel campaignLeadsPanel">
+  return <section className="panel campaignLeadsPanel linkedinLeadsPanel">
     <div className="panelHead">
       <div><h2>All leads</h2><p>{total} lead{total === 1 ? '' : 's'} across all campaigns</p></div>
-      <div className="filterBar">
+    </div>
+    <div className="filterRow linkedinFilterRow">
         <label className="inlineField">From<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
         <label className="inlineField">To<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
-        <label className="inlineField">Campaign
-          <select value={campaignId} onChange={e => onCampaignId(e.target.value)}>
+        <label className="inlineField">
+          <select className="campaignSelect" aria-label="Campaign" value={campaignId} onChange={e => onCampaignId(e.target.value)}>
             <option value="">All campaigns</option>
             {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
         <ProfileFilter options={profileOptions} selected={profiles} onChange={onProfiles} />
-        <label className="inlineField">Form fill
-          <select value={formStatus} onChange={e => onFormStatus(e.target.value)}>
-            <option value="">All</option>
+        <label className="inlineField">
+          <select aria-label="Form fill" value={formStatus} onChange={e => onFormStatus(e.target.value)}>
+            <option value="">Form fill</option>
             <option value="submitted">Submitted</option>
             <option value="queued">Queued</option>
             <option value="failed">Failed</option>
@@ -84,17 +89,29 @@ export default function LinkedInLeads({
             <option value="not_requested">Not requested</option>
           </select>
         </label>
-        <label className="inlineField">Relevance
-          <select value={relevance} onChange={e => onRelevance(e.target.value)}>
-            <option value="">All</option>
+        <label className="inlineField">
+          <select aria-label="Email sending" value={emailStatus} onChange={e => onEmailStatus(e.target.value)}>
+            <option value="">Email</option>
+            <option value="sent">Sent</option>
+            <option value="queued">Queued</option>
+            <option value="failed">Failed</option>
+            <option value="no_email">No email</option>
+            <option value="skipped">Skipped</option>
+            <option value="stopped">Stopped</option>
+            <option value="not_requested">Not requested</option>
+          </select>
+        </label>
+        <label className="inlineField">
+          <select aria-label="Relevance" value={relevance} onChange={e => onRelevance(e.target.value)}>
+            <option value="">Relevance</option>
             <option value="relevant">Relevant</option>
             <option value="not_relevant">Not relevant</option>
             <option value="unmarked">Not marked</option>
           </select>
         </label>
-        <label className="inlineField">Category
-          <select className="categorySelect" value={industry} onChange={e => onIndustry(e.target.value)}>
-            <option value="">All</option>
+        <label className="inlineField">
+          <select className="categorySelect" aria-label="Category" value={industry} onChange={e => onIndustry(e.target.value)}>
+            <option value="">Category</option>
             {INDUSTRY_CATEGORIES.map(option => <option key={option.id} value={String(option.id)}>{option.label}</option>)}
             <option value="uncategorized">Uncategorized</option>
           </select>
@@ -102,9 +119,8 @@ export default function LinkedInLeads({
         <label className="inlineField searchField">
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" />
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onFormStatus(''); onRelevance(''); onIndustry(''); onFromDate(''); onToDate('') }}>Clear</button>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onFormStatus(''); onEmailStatus(''); onRelevance(''); onIndustry(''); onFromDate(''); onToDate('') }}>Clear</button>
         <button type="button" className="secondary" onClick={onExport}><Download size={14} /> Export</button>
-      </div>
     </div>
     {leads.length === 0 && filtersActive
       ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>No leads match the selected filters.</p></div>

@@ -132,8 +132,8 @@ body {
 }
 
 .main {
-    padding: 32px 38px 24px;
-    max-width: 1600px;
+    padding: 18px 16px 16px;
+    max-width: none;
     width: 100%;
     margin: auto
 }
@@ -389,12 +389,49 @@ tbody tr:hover {
     color: #78847d
 }
 
-.campaignLeadsPanel table.leadsTable {
-    min-width: 1480px;
+.linkedinLeadsPanel table.leadsTable,
+.linkedinLeadsPanel table.leadsTable.withMeta {
+    width: 100%;
+    min-width: 0;
 }
 
-.campaignLeadsPanel table.leadsTable.withMeta {
-    min-width: 1680px;
+.linkedinLeadsPanel th,
+.linkedinLeadsPanel td {
+    padding: 8px 6px;
+}
+
+.linkedinLeadsPanel .expandableCell {
+    min-width: 100px;
+    max-width: 180px;
+}
+
+.linkedinLeadsPanel .expandableCell.compactCell {
+    min-width: 110px;
+    max-width: 160px;
+}
+
+.linkedinLeadsPanel .expandableCell.shortCell {
+    min-width: 64px;
+    max-width: 120px;
+}
+
+.linkedinLeadsPanel .otherInfo {
+    min-width: 108px;
+    max-width: 148px;
+}
+
+.linkedinLeadsPanel .relevanceCell {
+    width: 100px;
+}
+
+.linkedinLeadsPanel .relevanceBtn {
+    padding: 5px 8px;
+    font-size: 10px;
+}
+
+.linkedinLeadsPanel .leadsTable td.nameCell {
+    min-width: 110px;
+    max-width: 160px;
 }
 
 .campaignLeadsPanel table.websiteLeadsTable {
@@ -1160,8 +1197,8 @@ a:hover {
 /* Two-block campaign browser: campaign selector on the left, selected leads on the right. */
 .campaignWorkspace {
     display: grid;
-    grid-template-columns: minmax(250px, 0.78fr) minmax(0, 2fr);
-    gap: 18px;
+    grid-template-columns: minmax(200px, 230px) minmax(0, 1fr);
+    gap: 14px;
     align-items: start;
 }
 
@@ -1231,6 +1268,16 @@ a:hover {
 
 .campaignLeadsPanel table {
     min-width: 900px;
+}
+
+@media (max-width: 1680px) {
+    .linkedinCampaignWorkspace {
+        grid-template-columns: 1fr;
+    }
+
+    .linkedinCampaignWorkspace .campaignItems {
+        max-height: 220px;
+    }
 }
 
 @media (max-width: 980px) {
@@ -1562,6 +1609,10 @@ a:hover {
     max-width: 240px;
 }
 
+.inlineField select.campaignSelect {
+    max-width: 168px;
+}
+
 .inlineField svg {
     flex: none;
     color: #9aa69f;
@@ -1616,6 +1667,77 @@ a:hover {
 
 .filterRow .filterCount {
     margin-left: auto;
+}
+
+/* LinkedIn lead filters stay on one row at desktop widths. */
+.linkedinFilterRow {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 8px 10px;
+    overflow: visible;
+}
+
+.linkedinFilterRow > * {
+    flex: none;
+}
+
+.linkedinFilterRow .inlineField {
+    height: 32px;
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 10px;
+}
+
+.linkedinFilterRow .inlineField select {
+    width: 100px;
+    max-width: 100px;
+}
+
+.linkedinFilterRow .inlineField select.categorySelect {
+    width: 112px;
+    max-width: 112px;
+}
+
+.linkedinFilterRow .inlineField select.campaignSelect {
+    width: 128px;
+    max-width: 128px;
+}
+
+.linkedinFilterRow .inlineField input[type="date"] {
+    width: 96px;
+}
+
+.linkedinFilterRow .searchField {
+    flex: 1 1 100px;
+    min-width: 96px;
+    max-width: 160px;
+}
+
+.linkedinFilterRow .inlineField input[type="search"] {
+    width: 100%;
+}
+
+.linkedinFilterRow .multiBtn {
+    min-width: 96px;
+    max-width: 112px;
+    height: 32px;
+    padding: 0 8px;
+}
+
+.linkedinFilterRow .secondary,
+.linkedinFilterRow .clearBtn {
+    height: 32px;
+    padding: 0 8px;
+}
+
+.linkedinFilterRow .filterCount {
+    margin-left: auto;
+}
+
+@media (max-width: 1100px) {
+    .linkedinFilterRow {
+        flex-wrap: wrap;
+    }
 }
 
 .multiSelect {
@@ -1719,6 +1841,10 @@ a:hover {
 .campaignLeadsPanel .panelHead,
 .reportPanel .panelHead {
     border-radius: 16px 16px 0 0;
+}
+
+.linkedinLeadsPanel .panelHead {
+    padding: 14px 16px;
 }
 
 .campaignLeadsPanel .tableWrap {
