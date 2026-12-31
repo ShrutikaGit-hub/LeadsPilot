@@ -524,6 +524,9 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
     if lead.get("email_follow_up_days") is not None:
         campaign = {**campaign, "email_follow_up_days": lead["email_follow_up_days"]}
 
+    from .industry import classify_linkedin_lead
+
+    lead = classify_linkedin_lead(lead)
     website = _text(lead.get("outreach_website") or known_website(lead))
     company = _text(lead.get("outreach_company") or profile_company(lead))
     subject, message, ai_status, ai_error = generate_linkedin_email(

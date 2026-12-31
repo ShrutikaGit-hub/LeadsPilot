@@ -104,6 +104,9 @@ export type LinkedInLead = {
     company_linkedin_url?: string | null
   }
   created_at?: string
+  industry_category_id?: number | null
+  industry_category?: string | null
+  industry_status?: string | null
 }
 
 export type LinkedInStats = {
@@ -132,6 +135,30 @@ export type LinkedInConfig = {
   email_max_sends?: number
   default_ai_prompt?: string
   default_email_ai_prompt?: string
+  industry_categories?: { id: number; label: string }[]
+}
+
+export const INDUSTRY_CATEGORIES = [
+  { id: 1, label: 'E-commerce & D2C Retail' },
+  { id: 2, label: 'SaaS & Software' },
+  { id: 3, label: 'IT Services & Tech Consulting' },
+  { id: 4, label: 'Healthcare & Wellness' },
+  { id: 5, label: 'Real Estate & Construction' },
+  { id: 6, label: 'Financial Services & FinTech' },
+  { id: 7, label: 'Legal & Professional Services' },
+  { id: 8, label: 'Education & EdTech' },
+  { id: 9, label: 'Hospitality, Travel & Food' },
+  { id: 10, label: 'Home & Local Trades' },
+  { id: 11, label: 'Manufacturing & Industrial' },
+  { id: 12, label: 'Automotive & Mobility' },
+  { id: 13, label: 'Media, Entertainment & Creators' },
+  { id: 14, label: 'Non-Profit, Government & Associations' },
+]
+
+export function industryCategoryLabel(lead: { industry_category?: string | null; industry_status?: string | null }) {
+  if (lead.industry_category?.trim()) return lead.industry_category.trim()
+  if (lead.industry_status === 'no_website' || lead.industry_status === 'uncategorized') return 'Uncategorized'
+  return '—'
 }
 
 export type LinkedInLeadPage = {

@@ -38,6 +38,7 @@ from ..providers.linkedin_apify import abort_run
 from .dedupe import visible
 from .normalize import clean_phone
 from .email_outreach import FOLLOW_UP_INTERVAL_DAYS, parse_follow_up_days, start_email_outreach, stop_email_sequences
+from .industry import category_by_id, category_options
 from .outreach import skip_remaining_form_fills, start_form_filling
 from .scheduler import (
     DAILY,
@@ -250,16 +251,31 @@ def _lead_query(
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
+    industry: Optional[str] = None,
 ):
     query: dict = visible()
     if relevance == "unmarked":
         query["relevance"] = {"$in": [None, ""]}
     elif relevance:
         query["relevance"] = relevance
+    industry_value = (industry or "").strip()
+    if industry_value == "uncategorized":
+        query["$and"] = list(query.get("$and") or []) + [{
+            "$or": [
+                {"industry_category_id": {"$in": [None, "", 0]}},
+                {"industry_category_id": {"$exists": False}},
+                {"industry_status": {"$in": ["uncategorized", "no_website"]}},
+            ]
+        }]
+    elif industry_value:
+        category = category_by_id(industry_value)
+        if not category:
+            raise HTTPException(400, "Select a valid industry category.")
+        query["industry_category_id"] = category["id"]
     slugs = list(dict.fromkeys(s.strip().lower() for s in (profiles or "").split(",") if s.strip()))[:1000]
     if slugs:
         pattern = {"$regex": "^https://www\\.linkedin\\.com/in/(" + "|".join(re.escape(s) for s in slugs) + ")/?$", "$options": "i"}
-        query["$and"] = [{"$or": [{"target_profile.url": pattern}, {"also_commented.url": pattern}]}]
+        query["$and"] = list(query.get("$and") or []) + [{"$or": [{"target_profile.url": pattern}, {"also_commented.url": pattern}]}]
     if campaign_id:
         _require_campaign(campaign_id)
         query["campaign_id"] = {"$in": _id_candidates(campaign_id)}
@@ -297,6 +313,7 @@ def _lead_query(
             {"target_profile.name": pattern},
             {"also_commented.name": pattern},
             {"enrichment.business_email": pattern},
+            {"industry_category": pattern},
         ]
     return query
 
@@ -337,6 +354,9 @@ def _flatten_lead(doc, campaign_map=None):
     row["generated_message"] = row.get("generated_message") or ""
     row["ai_message_error"] = row.get("ai_message_error") or ""
     row["outreach_company"] = row.get("outreach_company") or row.get("company")
+    row["industry_category_id"] = row.get("industry_category_id") or None
+    row["industry_category"] = row.get("industry_category") or ""
+    row["industry_status"] = row.get("industry_status") or ""
     row["email_status"] = row.get("email_status") or "not_requested"
     row["email_to"] = row.get("email_to") or ""
     row["email_step"] = int(row.get("email_step") or 0)
@@ -354,7 +374,7 @@ def _workbook(rows, filename):
     sheet.title = "LinkedIn Leads"
     headers = [
         "Campaign", "Commented By", "Commented By Profile", "Crawl Date", "Comment Date",
-        "Name", "LinkedIn Profile", "Job Title", "Company", "Post Content",
+        "Name", "LinkedIn Profile", "Job Title", "Company", "Category", "Post Content",
         "Original Post URL", "Business Email", "Website",
         "Business Phone", "Company LinkedIn", "Enrichment Status",
         "Outreach Company", "Form Fill Status", "Page Message", "Form Fill Detail", "AI Message",
@@ -378,6 +398,7 @@ def _workbook(rows, filename):
             lead.get("linkedin_profile") or "",
             lead.get("job_title") or "",
             lead.get("company") or "",
+            lead.get("industry_category") or "",
             lead.get("post_content") or "",
             lead.get("original_post_url") or "",
             lead.get("business_email") or "",
@@ -399,7 +420,7 @@ def _workbook(rows, filename):
             lead.get("email_message") or "",
             {"relevant": "Relevant", "not_relevant": "Not relevant"}.get(lead.get("relevance"), ""),
         ])
-    widths = [24, 24, 38, 14, 24, 38, 28, 24, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 16]
+    widths = [24, 24, 38, 14, 24, 38, 28, 24, 32, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 16]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
@@ -433,6 +454,7 @@ def linkedin_config(user=Depends(get_current_user)):
         "email_max_sends": len(FOLLOW_UP_INTERVAL_DAYS) + 1,
         "default_ai_prompt": DEFAULT_LINKEDIN_AI_PROMPT,
         "default_email_ai_prompt": DEFAULT_EMAIL_AI_PROMPT,
+        "industry_categories": category_options(),
     }
 
 
@@ -829,12 +851,16 @@ def campaign_results(
     form_submit_status: Optional[str] = None,
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
+    industry: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
     campaign = _require_campaign(campaign_id)
-    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, profiles=profiles, relevance=relevance)
+    query = _lead_query(
+        campaign_id, q, enrichment_status, form_submit_status,
+        profiles=profiles, relevance=relevance, industry=industry,
+    )
     total = linkedin_leads.count_documents(query)
     skip = (page - 1) * page_size
     rows = [
@@ -869,11 +895,15 @@ def list_leads(
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
+    industry: Optional[str] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles, relevance)
+    query = _lead_query(
+        campaign_id, q, enrichment_status, form_submit_status, from_date, to_date,
+        profiles, relevance, industry,
+    )
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     total = linkedin_leads.count_documents(query)
@@ -896,9 +926,13 @@ def export_leads(
     to_date: Optional[str] = None,
     profiles: Optional[str] = None,
     relevance: Optional[str] = None,
+    industry: Optional[str] = None,
     user=Depends(get_current_user),
 ):
-    query = _lead_query(campaign_id, q, enrichment_status, form_submit_status, from_date, to_date, profiles, relevance)
+    query = _lead_query(
+        campaign_id, q, enrichment_status, form_submit_status, from_date, to_date,
+        profiles, relevance, industry,
+    )
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     rows = [_flatten_lead(x, campaign_map) for x in linkedin_leads.find(query).sort("created_at", -1)]

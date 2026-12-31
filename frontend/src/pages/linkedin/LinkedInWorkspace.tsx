@@ -36,6 +36,7 @@ export default function LinkedInWorkspace({
   const [campaignSearch, setCampaignSearch] = useState('')
   const [campaignFormStatus, setCampaignFormStatus] = useState('')
   const [campaignRelevance, setCampaignRelevance] = useState('')
+  const [campaignIndustry, setCampaignIndustry] = useState('')
   const [campaignProfiles, setCampaignProfiles] = useState<string[]>([])
   const [allProfiles, setAllProfiles] = useState<string[]>([])
   const [profileOptions, setProfileOptions] = useState<LinkedInProfileOption[]>([])
@@ -48,6 +49,7 @@ export default function LinkedInWorkspace({
   const [campaignFilter, setCampaignFilter] = useState('')
   const [formStatus, setFormStatus] = useState('')
   const [relevance, setRelevance] = useState('')
+  const [industry, setIndustry] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [creating, setCreating] = useState(false)
@@ -88,6 +90,7 @@ export default function LinkedInWorkspace({
     if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
     if (campaignFormStatus) params.set('form_submit_status', campaignFormStatus)
     if (campaignRelevance) params.set('relevance', campaignRelevance)
+    if (campaignIndustry) params.set('industry', campaignIndustry)
     if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
     try {
       const data = await linkedinService.results(token, campaignId, params)
@@ -110,6 +113,7 @@ export default function LinkedInWorkspace({
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (formStatus) params.set('form_submit_status', formStatus)
     if (relevance) params.set('relevance', relevance)
+    if (industry) params.set('industry', industry)
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
     try {
@@ -130,11 +134,11 @@ export default function LinkedInWorkspace({
       return
     }
     if (selectedId) loadCampaignLeads(selectedId)
-  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignProfiles])
+  }, [campaignsTab, selectedId, campaigns, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignIndustry, campaignProfiles])
 
   useEffect(() => {
     if (tab === 'linkedin-leads') loadAllLeads(page)
-  }, [tab, page, search, campaignFilter, allProfiles, formStatus, relevance, fromDate, toDate])
+  }, [tab, page, search, campaignFilter, allProfiles, formStatus, relevance, industry, fromDate, toDate])
 
   useEffect(() => { setProfileOptions([]) }, [campaignsTab, tab, selectedId, campaignFilter])
 
@@ -158,7 +162,7 @@ export default function LinkedInWorkspace({
       if (tab === 'linkedin-leads') loadAllLeads(page)
     }, active ? 8000 : 60000)
     return () => window.clearInterval(timer)
-  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignProfiles, search, campaignFilter, allProfiles, formStatus, relevance, fromDate, toDate])
+  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignRelevance, campaignIndustry, campaignProfiles, search, campaignFilter, allProfiles, formStatus, relevance, industry, fromDate, toDate])
 
   function selectCampaign(id: string) {
     setSelectedId(id)
@@ -166,6 +170,7 @@ export default function LinkedInWorkspace({
     setCampaignSearch('')
     setCampaignFormStatus('')
     setCampaignRelevance('')
+    setCampaignIndustry('')
     setCampaignProfiles([])
   }
 
@@ -288,6 +293,7 @@ export default function LinkedInWorkspace({
     if (campaignSearch.trim()) params.set('q', campaignSearch.trim())
     if (campaignFormStatus) params.set('form_submit_status', campaignFormStatus)
     if (campaignRelevance) params.set('relevance', campaignRelevance)
+    if (campaignIndustry) params.set('industry', campaignIndustry)
     if (campaignProfiles.length) params.set('profiles', campaignProfiles.join(','))
     try {
       await linkedinService.exportLeads(token, params, 'linkedin-campaign-leads.xlsx')
@@ -303,6 +309,7 @@ export default function LinkedInWorkspace({
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
     if (formStatus) params.set('form_submit_status', formStatus)
     if (relevance) params.set('relevance', relevance)
+    if (industry) params.set('industry', industry)
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
     try {
@@ -343,7 +350,9 @@ export default function LinkedInWorkspace({
       search={campaignSearch}
       formStatus={campaignFormStatus}
       relevance={campaignRelevance}
+      industry={campaignIndustry}
       onRelevance={value => { setCampaignRelevance(value); setCampaignPage(1) }}
+      onIndustry={value => { setCampaignIndustry(value); setCampaignPage(1) }}
       onMarkLead={markLead}
       profileOptions={profileOptions}
       profiles={campaignProfiles}
@@ -377,7 +386,9 @@ export default function LinkedInWorkspace({
       onProfiles={values => { setAllProfiles(values); setPage(1) }}
       formStatus={formStatus}
       relevance={relevance}
+      industry={industry}
       onRelevance={value => { setRelevance(value); setPage(1) }}
+      onIndustry={value => { setIndustry(value); setPage(1) }}
       onMarkLead={markLead}
       fromDate={fromDate}
       toDate={toDate}

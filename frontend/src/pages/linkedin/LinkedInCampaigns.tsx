@@ -1,7 +1,7 @@
 import { Download, Pause, Pencil, Play, RefreshCw, Search, Trash2, Users } from 'lucide-react'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
-import { campaignProfileLabel as profileLabel, campaignStatus, isDaily, profileSlug, scheduleLabel, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
+import { INDUSTRY_CATEGORIES, campaignProfileLabel as profileLabel, campaignStatus, isDaily, profileSlug, scheduleLabel, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
 
 const ACTIVE = ['pending', 'queued', 'running', 'enriching', 'processing_submissions']
 const FORM_STATUS_OPTIONS = [
@@ -27,6 +27,7 @@ export default function LinkedInCampaigns({
   search,
   formStatus,
   relevance,
+  industry,
   profileOptions,
   profiles,
   onProfiles,
@@ -35,6 +36,7 @@ export default function LinkedInCampaigns({
   onSearch,
   onFormStatus,
   onRelevance,
+  onIndustry,
   onMarkLead,
   onRetry,
   onCancel,
@@ -55,6 +57,7 @@ export default function LinkedInCampaigns({
   search: string
   formStatus: string
   relevance: string
+  industry: string
   profileOptions: LinkedInProfileOption[]
   profiles: string[]
   onProfiles: (values: string[]) => void
@@ -63,6 +66,7 @@ export default function LinkedInCampaigns({
   onSearch: (value: string) => void
   onFormStatus: (value: string) => void
   onRelevance: (value: string) => void
+  onIndustry: (value: string) => void
   onMarkLead: (lead: LinkedInLead, relevance: LeadRelevance) => void
   onRetry: (id: string) => void
   onCancel: (id: string) => void
@@ -72,7 +76,7 @@ export default function LinkedInCampaigns({
   onEditCampaign: (campaign: LinkedInCampaign) => void
   onDelete: (campaign: LinkedInCampaign) => void
 }) {
-  const filtersActive = Boolean(search || formStatus || relevance || profiles.length)
+  const filtersActive = Boolean(search || formStatus || relevance || industry || profiles.length)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <div className="campaignWorkspace">
     <section className="panel campaignListPanel">
@@ -136,14 +140,21 @@ export default function LinkedInCampaigns({
             <option value="unmarked">Not marked</option>
           </select>
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onFormStatus(''); onRelevance(''); onProfiles([]) }}>Clear</button>
+        <label className="inlineField">Category
+          <select className="categorySelect" value={industry} onChange={e => onIndustry(e.target.value)}>
+            <option value="">All</option>
+            {INDUSTRY_CATEGORIES.map(option => <option key={option.id} value={String(option.id)}>{option.label}</option>)}
+            <option value="uncategorized">Uncategorized</option>
+          </select>
+        </label>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onFormStatus(''); onRelevance(''); onIndustry(''); onProfiles([]) }}>Clear</button>
         <small className="filterCount">{leads.length} of {total}</small>
       </div>}
       {selectedCampaign
         ? (leads.length === 0 && !filtersActive && selectedCampaign.status === 'scheduled'
           ? <div className="empty compact"><h3>Waiting for the first run</h3><p>{selectedCampaign.schedule_enabled ? `${scheduleLabel(selectedCampaign)}. Leads will appear here after that run.` : 'Resume the schedule or use Run now to collect leads.'}</p></div>
           : leads.length === 0 && filtersActive
-          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different name, post content, profile, form-fill status, or relevance.</p></div>
+          ? <div className="empty compact"><Search size={24} /><h3>No matching leads</h3><p>Try a different name, post content, profile, category, form-fill status, or relevance.</p></div>
           : <LinkedInLeadsTable leads={leads} onMark={onMarkLead} />)
         : <div className="empty compact"><Users size={24} /><h3>No campaign selected</h3><p>Choose a campaign from the left.</p></div>}
       {selectedCampaign && pages > 1 && <div className="paginationBar">

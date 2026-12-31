@@ -390,11 +390,11 @@ tbody tr:hover {
 }
 
 .campaignLeadsPanel table.leadsTable {
-    min-width: 1320px;
+    min-width: 1480px;
 }
 
 .campaignLeadsPanel table.leadsTable.withMeta {
-    min-width: 1520px;
+    min-width: 1680px;
 }
 
 .campaignLeadsPanel table.websiteLeadsTable {
@@ -1556,6 +1556,10 @@ a:hover {
 .inlineField select {
     max-width: 150px;
     cursor: pointer;
+}
+
+.inlineField select.categorySelect {
+    max-width: 240px;
 }
 
 .inlineField svg {

@@ -21,6 +21,7 @@ from .contact_lookup import fill_and_save_missing_contacts
 from .enrichment import enrich_authors
 from .normalize import empty_enrichment, normalize_batch_record, normalize_comment_record
 from .email_outreach import EMAIL_FIELDS, start_email_outreach
+from .industry import classify_campaign_leads
 from .outreach import FORM_FILL_FIELDS, skip_remaining_form_fills, start_form_filling
 from .scheduler import DAILY
 from .urls import profile_slug
@@ -223,6 +224,9 @@ def process_linkedin_campaign(campaign_id: str):
                     return
                 _refresh_stats(campaign_id)
 
+        if not _cancelled(campaign_id):
+            classify_campaign_leads(campaign_id, should_cancel=lambda: _cancelled(campaign_id))
+
         if start_form_filling(campaign_id):
             logger.info("LinkedIn campaign %s started contact-form filling", campaign_id)
             return
@@ -371,6 +375,9 @@ def _process_daily_campaign(campaign: dict):
             _set_campaign(campaign_id, status="enriching")
             fill_and_save_missing_contacts(leads, should_cancel=lambda: _cancelled(campaign_id))
             _refresh_stats(campaign_id)
+        if _cancelled(campaign_id):
+            raise ActorCancelled("LinkedIn campaign was cancelled.")
+        classify_campaign_leads(campaign_id, should_cancel=lambda: _cancelled(campaign_id))
         if _cancelled(campaign_id):
             raise ActorCancelled("LinkedIn campaign was cancelled.")
         if start_form_filling(campaign_id):

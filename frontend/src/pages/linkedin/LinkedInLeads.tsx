@@ -1,7 +1,7 @@
 import { Download, Search } from 'lucide-react'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
-import type { LeadRelevance, LinkedInCampaign, LinkedInLead, LinkedInProfileOption } from '../../services/linkedinService'
+import { INDUSTRY_CATEGORIES, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
 
 export default function LinkedInLeads({
   campaigns,
@@ -13,6 +13,7 @@ export default function LinkedInLeads({
   campaignId,
   formStatus,
   relevance,
+  industry,
   profileOptions,
   profiles,
   onProfiles,
@@ -22,6 +23,7 @@ export default function LinkedInLeads({
   onCampaignId,
   onFormStatus,
   onRelevance,
+  onIndustry,
   onMarkLead,
   onFromDate,
   onToDate,
@@ -37,6 +39,7 @@ export default function LinkedInLeads({
   campaignId: string
   formStatus: string
   relevance: string
+  industry: string
   profileOptions: LinkedInProfileOption[]
   profiles: string[]
   onProfiles: (values: string[]) => void
@@ -46,13 +49,14 @@ export default function LinkedInLeads({
   onCampaignId: (value: string) => void
   onFormStatus: (value: string) => void
   onRelevance: (value: string) => void
+  onIndustry: (value: string) => void
   onMarkLead: (lead: LinkedInLead, relevance: LeadRelevance) => void
   onFromDate: (value: string) => void
   onToDate: (value: string) => void
   onPage: (value: number) => void
   onExport: () => void
 }) {
-  const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || relevance || fromDate || toDate)
+  const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || relevance || industry || fromDate || toDate)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <section className="panel campaignLeadsPanel">
     <div className="panelHead">
@@ -88,10 +92,17 @@ export default function LinkedInLeads({
             <option value="unmarked">Not marked</option>
           </select>
         </label>
+        <label className="inlineField">Category
+          <select className="categorySelect" value={industry} onChange={e => onIndustry(e.target.value)}>
+            <option value="">All</option>
+            {INDUSTRY_CATEGORIES.map(option => <option key={option.id} value={String(option.id)}>{option.label}</option>)}
+            <option value="uncategorized">Uncategorized</option>
+          </select>
+        </label>
         <label className="inlineField searchField">
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" />
         </label>
-        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onFormStatus(''); onRelevance(''); onFromDate(''); onToDate('') }}>Clear</button>
+        <button type="button" className="secondary clearBtn" disabled={!filtersActive} onClick={() => { onSearch(''); onCampaignId(''); onProfiles([]); onFormStatus(''); onRelevance(''); onIndustry(''); onFromDate(''); onToDate('') }}>Clear</button>
         <button type="button" className="secondary" onClick={onExport}><Download size={14} /> Export</button>
       </div>
     </div>

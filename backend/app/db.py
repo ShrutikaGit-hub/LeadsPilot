@@ -17,6 +17,7 @@ excluded_sites = db["excluded_sites"]
 password_resets = db["password_resets"]
 linkedin_campaigns = db["linkedin_campaigns"]
 linkedin_leads = db["linkedin_leads"]
+linkedin_industry_cache = db["linkedin_industry_cache"]
 
 try:
     users.create_index("email", unique=True, background=True)
@@ -38,5 +39,7 @@ try:
         [("email_sequence_active", 1), ("next_email_at", 1), ("email_status", 1)],
         background=True,
     )
+    linkedin_leads.create_index([("industry_category_id", 1)], background=True)
+    linkedin_leads.create_index([("industry_status", 1)], background=True)
 except Exception:
     pass

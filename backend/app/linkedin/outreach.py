@@ -323,6 +323,7 @@ def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> 
     details = [
         ("Company to address", company or "(unknown)"),
         ("Company website", website or "(none)"),
+        ("Industry category", lead.get("industry_category") or "(unknown)"),
         ("Post author name", info.get("name") or post.get("author_name") or "(unknown)"),
         ("Post author designation", info.get("job_title") or enrichment.get("job_title") or "(unknown)"),
         ("Post author LinkedIn headline", info.get("headline") or post.get("author_headline") or "(unknown)"),
@@ -622,6 +623,8 @@ def process_linkedin_lead_form(lead_id: str, campaign_id: str) -> dict:
         "updated_at": _now(),
         **({"website": website} if website else {}),
     }})
+    from .industry import classify_linkedin_lead
+    lead = classify_linkedin_lead(linkedin_leads.find_one({"_id": lead_id}) or lead)
 
     if not website:
         result = {

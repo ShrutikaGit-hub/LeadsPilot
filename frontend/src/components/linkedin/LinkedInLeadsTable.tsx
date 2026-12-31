@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, Globe2, Mail, Phone, UserRound, X } from 'lucide-react'
-import { emailSourceLabel, emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
+import { emailSourceLabel, emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, industryCategoryLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from '../LeadCells'
 
 function parseApiDate(value: string) {
@@ -143,6 +143,7 @@ function EmailModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void
         <p><b>To:</b> {lead.email_to || '—'}</p>
         {emailSourceLabel(lead.email_source) && <p><b>Found in:</b> {emailSourceLabel(lead.email_source)}</p>}
         {lead.email_subject && <p><b>Subject:</b> {lead.email_subject}</p>}
+        <p><b>Category:</b> {industryCategoryLabel(lead)}</p>
         <p><b>Status:</b> {emailStatusLabel(lead.email_status, lead.email_step)}</p>
         {lead.email_sent_at && <p><b>Last sent:</b> {formatDateTime(lead.email_sent_at)}</p>}
         {lead.next_email_at && lead.email_sequence_active && <p><b>Next follow-up:</b> {formatDateTime(lead.next_email_at)}</p>}
@@ -183,6 +184,7 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
             <th>NAME</th>
             <th>JOB TITLE</th>
             <th>COMPANY</th>
+            <th>CATEGORY</th>
             <th>POST CONTENT</th>
             <th>OTHER INFORMATION</th>
             <th>FORM FILL</th>
@@ -213,6 +215,7 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
               <td><ExpandableText content={text(lead.name || lead.lead?.name || lead.post?.author_name)} lines={4} className="shortCell" /></td>
               <td><ExpandableText content={text(lead.job_title || lead.lead?.job_title || lead.enrichment?.job_title)} lines={4} className="shortCell" /></td>
               <td><ExpandableText content={text(company)} lines={4} className="shortCell" /></td>
+              <td><ExpandableText content={industryCategoryLabel(lead)} lines={4} className="shortCell" /></td>
               <td><ExpandableText content={postContent} lines={4} /></td>
               <td><OtherInfo links={links} limit={4} /></td>
               <td><FormFillCell lead={lead} onView={() => setOpenLead(lead)} /></td>

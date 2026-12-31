@@ -191,7 +191,7 @@ Do not make assumptions about the recipient's existing business or marketing cha
  
 STEP 6: COMPANY PROFILE LINK
 Include the official SocialChamps Company Profile  link.
-COMPANY_PROFILE_URL = {{https://drive.google.com/file/d/1XH7KYkhdh_kmDi0MDdcl1Ib8L4JtoffY/view?usp=sharing}}
+COMPANY_PROFILE_URL = {{company_profile_url}}
 Introduce it naturally towards the end of the email.
  
 Suggested wording:

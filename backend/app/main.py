@@ -936,6 +936,8 @@ def serialize(doc):
 @app.on_event("startup")
 def startup():
     start_scheduler()
+    from .linkedin.industry import start_industry_backfill
+    start_industry_backfill()
 
 
 @app.on_event("shutdown")
