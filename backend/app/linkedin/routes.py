@@ -327,6 +327,7 @@ def _flatten_lead(doc, campaign_map=None):
     row["original_post_url"] = post.get("url")
     row["comment_date"] = comment.get("date")
     row["post_date"] = post.get("date")
+    row["crawl_date"] = row.get("crawl_date") or row.get("created_at")
     row["business_email"] = enrichment.get("business_email")
     row["website"] = row.get("outreach_website") or enrichment.get("company_website")
     row["enrichment_status"] = enrichment.get("status")
@@ -352,7 +353,7 @@ def _workbook(rows, filename):
     sheet = workbook.active
     sheet.title = "LinkedIn Leads"
     headers = [
-        "Campaign", "Commented By", "Commented By Profile", "Comment Date",
+        "Campaign", "Commented By", "Commented By Profile", "Crawl Date", "Comment Date",
         "Name", "LinkedIn Profile", "Job Title", "Company", "Post Content",
         "Original Post URL", "Business Email", "Website",
         "Business Phone", "Company LinkedIn", "Enrichment Status",
@@ -371,6 +372,7 @@ def _workbook(rows, filename):
             lead.get("campaign_name", ""),
             ", ".join(c.get("name") or profile_slug(c.get("url") or "") for c in commenters if c.get("name") or c.get("url")),
             "\n".join(c["url"] for c in commenters if c.get("url")),
+            str(lead.get("crawl_date") or lead.get("created_at") or "")[:10],
             str(lead.get("comment_date") or "")[:10],
             lead.get("name") or "",
             lead.get("linkedin_profile") or "",

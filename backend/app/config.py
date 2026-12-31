@@ -121,9 +121,15 @@ LINKEDIN_EMAIL_SEARCH_ACTOR_ID = _env_str(
     "LINKEDIN_EMAIL_SEARCH_ACTOR_ID", "harvestapi~linkedin-profile-scraper"
 )
 LINKEDIN_LEADS_SCRAPER_ACTOR_ID = _env_str("LINKEDIN_LEADS_SCRAPER_ACTOR_ID", "peakydev/leads-scraper")
+LINKEDIN_MEMO23_EMAIL_ACTOR_ID = _env_str("LINKEDIN_MEMO23_EMAIL_ACTOR_ID", "memo23/linkedin-email-finder")
+LINKEDIN_BULKLEADS_EMAIL_ACTOR_ID = _env_str("LINKEDIN_BULKLEADS_EMAIL_ACTOR_ID", "bulkleads/linkedin-email-finder")
+LINKEDIN_PNDA_EMAIL_ACTOR_ID = _env_str("LINKEDIN_PNDA_EMAIL_ACTOR_ID", "pnda/email-finder")
+LINKEDIN_DOMAIN_EMAIL_ACTOR_ID = _env_str("LINKEDIN_DOMAIN_EMAIL_ACTOR_ID", "actor-forge/domain-email-finder")
 LINKEDIN_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_MAX_COMMENTS", "1000")))
 LINKEDIN_DEFAULT_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_DEFAULT_MAX_COMMENTS", "20")))
 LINKEDIN_TASK_TIME_LIMIT_SECONDS = int(os.getenv("LINKEDIN_TASK_TIME_LIMIT_SECONDS", "3600"))
 LINKEDIN_MAX_PROFILES = min(500, max(1, int(os.getenv("LINKEDIN_MAX_PROFILES", "100"))))
-LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR", "9"))))
+LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR", "17"))))
 LINKEDIN_SCHEDULE_TIMEZONE = _env_str("LINKEDIN_SCHEDULE_TIMEZONE", "Asia/Kolkata")
+# Public SocialChamps company profile link included in outreach emails. Leave blank to omit it.
+COMPANY_PROFILE_URL = _env_str("COMPANY_PROFILE_URL")

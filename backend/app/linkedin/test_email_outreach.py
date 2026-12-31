@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from app.default_linkedin_ai_prompt import (
     DEFAULT_EMAIL_AI_PROMPT,
     DEFAULT_LINKEDIN_AI_PROMPT,
+    IMPLEMENTATION_HEADER,
+    apply_company_profile_url,
     email_prompt,
     form_prompt,
 )
@@ -208,9 +210,21 @@ def test_lead_times_are_marked_utc():
 
 def test_prompt_defaults():
     assert form_prompt("") == DEFAULT_LINKEDIN_AI_PROMPT
-    assert form_prompt(" My prompt ") == "My prompt"
+    assert IMPLEMENTATION_HEADER in DEFAULT_LINKEDIN_AI_PROMPT
+    assert IMPLEMENTATION_HEADER in DEFAULT_EMAIL_AI_PROMPT
+    custom_form = form_prompt(" My prompt ")
+    custom_email = email_prompt("Mine")
+    assert custom_form.startswith("My prompt")
+    assert custom_email.startswith("Mine")
+    assert custom_form.count(IMPLEMENTATION_HEADER) == 1
+    assert custom_email.count(IMPLEMENTATION_HEADER) == 1
     assert email_prompt(None) == DEFAULT_EMAIL_AI_PROMPT
-    assert email_prompt("Mine") == "Mine"
+    filled = apply_company_profile_url("See {{company_profile_url}}", "https://socialchamps.com/profile")
+    assert "https://socialchamps.com/profile" in filled
+    assert "{{company_profile_url}}" not in filled
+    missing = apply_company_profile_url("See {{company_profile_url}}", "")
+    assert "{{company_profile_url}}" not in missing
+    assert "not configured" in missing
 
 
 if __name__ == "__main__":

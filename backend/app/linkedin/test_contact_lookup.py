@@ -4,7 +4,10 @@ from app.linkedin.contact_lookup import (
     fill_missing_contacts,
     index_lookup_results,
     lead_lookup_row,
+    lookup_domain_email,
     lookup_harvest_email,
+    lookup_memo23_email,
+    lookup_pnda_email,
     match_lookup_result,
     needs_contact_lookup,
     split_person_name,
@@ -103,9 +106,10 @@ def _person(slug, **enrichment):
     }
 
 
-def _mock_lookups(monkeypatch, harvest, peakydev):
+def _mock_lookups(monkeypatch, harvest, peakydev, extra=None):
     """Record the profiles sent to each actor. A None answer is a failed lookup."""
-    sent = {"harvest_email": [], "peakydev": []}
+    extra = extra or {}
+    sent = {name: [] for name in ("harvest_email", "peakydev", "memo23", "bulkleads", "pnda", "domain")}
 
     def lookup(name, answers):
         def run(rows, should_cancel=None):
@@ -117,6 +121,10 @@ def _mock_lookups(monkeypatch, harvest, peakydev):
     monkeypatch.setattr("app.linkedin.contact_lookup.actor_configured", lambda actor_id: True)
     monkeypatch.setattr("app.linkedin.contact_lookup.lookup_harvest_email", lookup("harvest_email", harvest))
     monkeypatch.setattr("app.linkedin.contact_lookup.lookup_leads_scraper", lookup("peakydev", peakydev))
+    monkeypatch.setattr("app.linkedin.contact_lookup.lookup_memo23_email", lookup("memo23", extra.get("memo23") or {}))
+    monkeypatch.setattr("app.linkedin.contact_lookup.lookup_bulkleads_email", lookup("bulkleads", extra.get("bulkleads") or {}))
+    monkeypatch.setattr("app.linkedin.contact_lookup.lookup_pnda_email", lookup("pnda", extra.get("pnda") or {}))
+    monkeypatch.setattr("app.linkedin.contact_lookup.lookup_domain_email", lookup("domain", extra.get("domain") or {}))
     return sent
 
 
@@ -126,7 +134,10 @@ def test_only_leads_still_missing_email_reach_the_next_actor(monkeypatch):
     })
     ann, bob, cat = leads = [_person("ann"), _person("bob"), _person("cat")]
     stats = fill_missing_contacts(leads)
-    assert sent == {"harvest_email": ["ann", "bob", "cat"], "peakydev": ["bob", "cat"]}
+    assert sent["harvest_email"] == ["ann", "bob", "cat"]
+    assert sent["peakydev"] == ["bob", "cat"]
+    assert sent["memo23"] == ["cat"]
+    assert sent["bulkleads"] == ["cat"]
     assert stats == {"looked_up": 3, "found": 2}
     assert ann["enrichment"]["source"] == "harvest_email"
     assert bob["enrichment"]["source"] == "leads_scraper"
@@ -136,6 +147,7 @@ def test_only_leads_still_missing_email_reach_the_next_actor(monkeypatch):
     # Nobody is looked up (or paid for) twice.
     fill_missing_contacts(leads)
     assert len(sent["harvest_email"]) == 3 and len(sent["peakydev"]) == 2
+    assert len(sent["memo23"]) == 1
 
 
 def test_failed_lookup_moves_on_and_is_retried(monkeypatch):
@@ -144,13 +156,16 @@ def test_failed_lookup_moves_on_and_is_retried(monkeypatch):
     fill_missing_contacts([ann])
     assert ann["enrichment"]["contact_lookup_status"] == "failed"
     fill_missing_contacts([ann])
-    assert sent == {"harvest_email": ["ann", "ann"], "peakydev": ["ann"]}
+    assert sent["harvest_email"] == ["ann", "ann"]
+    assert sent["peakydev"] == ["ann"]
 
 
 def test_older_leads_only_try_the_new_actor(monkeypatch):
     sent = _mock_lookups(monkeypatch, {}, {})
     fill_missing_contacts([_person("ann", contact_lookup_status="not_found")])
-    assert sent == {"harvest_email": ["ann"], "peakydev": []}
+    assert sent["harvest_email"] == ["ann"]
+    assert sent["peakydev"] == []
+    assert sent["memo23"] == ["ann"]
 
 
 def test_harvest_searches_each_person_once_and_picks_best_email(monkeypatch):
@@ -186,6 +201,40 @@ def test_harvest_failure_is_reported_as_failed(monkeypatch):
     assert lookup_harvest_email([row]) == [None]
 
 
+def test_remaining_profiles_are_sent_to_each_actor_in_one_run(monkeypatch):
+    calls = []
+
+    def run(actor_id, actor_input, should_cancel=None):
+        calls.append((actor_id, actor_input))
+        return {"items": []}
+
+    monkeypatch.setattr("app.linkedin.contact_lookup.run_actor", run)
+    rows = [
+        {"linkedin_url": "https://www.linkedin.com/in/ann", "website": "https://acme.example", "first_name": "Ann", "last_name": "Lee", "name": "Ann Lee"},
+        {"linkedin_url": "https://www.linkedin.com/in/ann", "website": "https://acme.example", "first_name": "Ann", "last_name": "Lee", "name": "Ann Lee"},
+        {"linkedin_url": "https://www.linkedin.com/in/bob", "website": "https://acme.example", "first_name": "Bob", "last_name": "Ray", "name": "Bob Ray"},
+    ]
+    lookup_memo23_email(rows)
+    lookup_pnda_email(rows)
+    lookup_domain_email(rows)
+    assert len(calls) == 3
+    assert len(calls[0][1]["linkedinUrls"]) == 2
+    assert calls[0][1]["linkedinUrls"][0].endswith(", acme.example")
+    assert len(calls[1][1]["persons"]) == 2
+    assert calls[2][1]["domains"] == ["acme.example"]
+
+    def found(actor_id, actor_input, should_cancel=None):
+        return {"items": [{
+            "input": "https://www.linkedin.com/in/ann, acme.example",
+            "linkedinUrl": "https://www.linkedin.com/in/ann",
+            "email": "ann@acme.example",
+            "status": "confirmed",
+        }]}
+
+    monkeypatch.setattr("app.linkedin.contact_lookup.run_actor", found)
+    assert lookup_memo23_email(rows)[0]["email"] == "ann@acme.example"
+
+
 def test_split_person_name():
     assert split_person_name("Jane Smith") == ("Jane", "Smith")
     assert split_person_name("Madonna") == ("Madonna", "")
@@ -209,5 +258,6 @@ if __name__ == "__main__":
     test_only_leads_still_missing_email_reach_the_next_actor(dummy)
     test_failed_lookup_moves_on_and_is_retried(dummy)
     test_older_leads_only_try_the_new_actor(dummy)
+    test_remaining_profiles_are_sent_to_each_actor_in_one_run(dummy)
     test_split_person_name()
     print("linkedin contact lookup tests passed")

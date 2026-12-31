@@ -3,6 +3,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 from html import escape as html_escape
+from pathlib import Path
 
 from .config import (
     SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_SECURITY, SMTP_USERNAME,
@@ -10,21 +11,96 @@ from .config import (
 
 logger = logging.getLogger("leadpilot.mailer")
 
+SIGNATURE_DIR = Path(__file__).resolve().parent / "email_signature"
+SIGNATURE_ASSETS = SIGNATURE_DIR / "assets"
+SIGNATURE_IMAGE_CIDS = {
+    "signature_image_1.png": "ii_1a2caf8182b01",
+    "signature_image_2.png": "ii_1a2caf8183102",
+    "signature_image_3.png": "ii_1a2caf8183203",
+    "signature_image_4.png": "ii_1a2caf8183204",
+    "signature_image_5.png": "ii_1a2caf8183305",
+    "signature_image_6.png": "ii_1a2caf8183306",
+    "signature_image_7.png": "ii_1a2caf8183307",
+}
+PLAIN_SIGNATURE = (
+    "Karina Nimkar\n"
+    "Business Development Executive\n"
+    "+91 7410001361\n"
+    "karina.nimkar@socialchamps.com\n"
+    "https://socialchamps.com/"
+)
+
 
 def smtp_configured() -> bool:
     return bool(SMTP_HOST and SMTP_FROM)
 
 
-def send_email(to: str, subject: str, text: str, html: str = "", reply_to: str = "") -> None:
+def signature_html() -> str:
+    path = SIGNATURE_DIR / "signature.html"
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def with_signature(text: str, html: str = "") -> tuple[str, str]:
+    """Append the SocialChamps signature to the plain-text and HTML bodies."""
+    body = (text or "").rstrip()
+    signed_text = f"{body}\n\n{PLAIN_SIGNATURE}" if body else PLAIN_SIGNATURE
+    markup = signature_html()
+    if html:
+        signed_html = f"{html.rstrip()}<br><br>\n{markup}"
+    else:
+        escaped = html_escape(body).replace("\n", "<br>\n")
+        signed_html = (
+            '<div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;'
+            f'color:#1f2933;line-height:1.5"><p>{escaped}</p><br><br>\n{markup}</div>'
+        )
+    return signed_text, signed_html
+
+
+def build_email_message(
+    to: str,
+    subject: str,
+    text: str,
+    html: str = "",
+    reply_to: str = "",
+    attach_signature: bool = False,
+) -> EmailMessage:
     message = EmailMessage()
     message["From"] = SMTP_FROM
     message["To"] = to
     message["Subject"] = subject
     if reply_to and reply_to.strip() and reply_to.strip() != SMTP_FROM:
         message["Reply-To"] = reply_to.strip()
+    if attach_signature:
+        text, html = with_signature(text, html)
     message.set_content(text)
     if html:
         message.add_alternative(html, subtype="html")
+        if attach_signature:
+            html_part = message.get_payload()[-1]
+            for filename, cid in SIGNATURE_IMAGE_CIDS.items():
+                image_path = SIGNATURE_ASSETS / filename
+                html_part.add_related(
+                    image_path.read_bytes(),
+                    maintype="image",
+                    subtype="png",
+                    cid=f"<{cid}>",
+                    filename=filename,
+                    disposition="inline",
+                )
+    return message
+
+
+def send_email(
+    to: str,
+    subject: str,
+    text: str,
+    html: str = "",
+    reply_to: str = "",
+    attach_signature: bool = False,
+) -> None:
+    message = build_email_message(
+        to, subject, text, html, reply_to=reply_to, attach_signature=attach_signature,
+    )
 
     context = ssl.create_default_context()
     if SMTP_SECURITY == "ssl":
@@ -75,4 +151,4 @@ def send_linkedin_outreach_email(to: str, subject: str, body: str, reply_to: str
       <p>{escaped}</p>
     </div>
     """
-    send_email(to, subject, body, html, reply_to=reply_to)
+    send_email(to, subject, body, html, reply_to=reply_to, attach_signature=True)

@@ -329,16 +329,25 @@ def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> 
         ("Post author profile company", profile_company(lead) or "(unknown)"),
         ("LinkedIn post content", "\n" + (post_content(lead) or "(no post content)")),
         ("Sender name", campaign.get("sender_name") or ""),
-        ("Sender company", campaign.get("sender_company") or ""),
-        ("Sender website", campaign.get("sender_website") or ""),
+        ("Sender company", "SocialChamps Media Pvt. Ltd."),
+        ("Sender website", "https://socialchamps.com/"),
         ("Sender email", campaign.get("sender_email") or ""),
+        ("Lead relevance", lead.get("relevance") or "unmarked"),
+        ("Previous form status", lead.get("form_submit_status") or "not_requested"),
+        ("Previous email status", lead.get("email_status") or "not_requested"),
+        ("Previous email step", str(lead.get("email_step") or 0)),
+        ("Previous email subject", lead.get("email_subject") or "(none)"),
     ]
+    if lead.get("form_submit_status") in ("confirmed", "attempted", "submitted") and lead.get("generated_message"):
+        details.append(("Previous form message", lead.get("generated_message")))
     return "\n".join(f"{label}: {value}" for label, value in details)
 
 
 # Repeated after the campaign prompt because Gemini tends to miss these rules in long prompts.
 FINAL_CHECK = """Before returning, check that:
 - The text is plain text with no Markdown. Write links as bare https:// URLs.
+- SocialChamps Media Pvt. Ltd. is the only brand in the message. Do not mention GoVISIBLE, SocioCreator, or govisible.ai.
+- Use only these company credentials: established 2011, 15+ years, 1,200+ brands across 20+ countries, 80+ professionals, 180+ years of cumulative team experience.
 - It only offers services listed in the campaign instructions. If the post asks for something that is not listed, do not say or imply that the sender provides it. Offer the closest listed service instead."""
 
 
@@ -486,6 +495,15 @@ def finalize_form_filling(campaign_id: str):
     total = int(campaign.get("submission_total") or 0)
     done = int(campaign.get("submission_completed") or 0)
     if campaign.get("status") == "processing_submissions" and done >= total:
+        from .contact_lookup import fill_and_save_missing_contacts, stored_other_info_email
+        from .dedupe import visible
+        from .email_outreach import start_email_outreach
+
+        leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
+        missing = [lead for lead in leads if not stored_other_info_email(lead)]
+        if missing:
+            fill_and_save_missing_contacts(missing)
+        start_email_outreach(campaign_id)
         linkedin_campaigns.update_one({"_id": campaign_id}, {"$set": {
             "status": "completed",
             "completed_at": _now(),
@@ -512,11 +530,6 @@ def _complete_lead(lead_id: str, campaign_id: str, result: dict):
     linkedin_leads.update_one({"_id": lead_id}, {"$set": fields})
     if not already_done:
         linkedin_campaigns.update_one({"_id": campaign_id}, {"$inc": {"submission_completed": 1}})
-        try:
-            from .email_outreach import maybe_queue_email_outreach
-            maybe_queue_email_outreach(lead_id, campaign_id)
-        except Exception:
-            logger.exception("Could not queue LinkedIn email fallback for lead %s", lead_id)
     finalize_form_filling(campaign_id)
 
 
@@ -570,6 +583,15 @@ def process_linkedin_lead_form(lead_id: str, campaign_id: str) -> dict:
         result = {
             "form_submit_status": "skipped",
             "form_submit_message": "Campaign authorization was not confirmed.",
+            "ai_message_status": "not_generated",
+        }
+        _complete_lead(lead_id, campaign_id, result)
+        return result
+
+    if lead.get("relevance") == "not_relevant":
+        result = {
+            "form_submit_status": "skipped",
+            "form_submit_message": "Lead was marked not relevant, so no contact form was filled.",
             "ai_message_status": "not_generated",
         }
         _complete_lead(lead_id, campaign_id, result)

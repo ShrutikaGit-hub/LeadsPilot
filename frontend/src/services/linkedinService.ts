@@ -65,6 +65,7 @@ export type LinkedInLead = {
   original_post_url?: string | null
   post_date?: string | null
   comment_date?: string | null
+  crawl_date?: string | null
   business_email?: string | null
   website?: string | null
   enrichment_status?: string | null
@@ -187,7 +188,7 @@ export function campaignProfileLabel(campaign: LinkedInCampaign) {
   return campaign.target_profile_name || profileSlug(campaign.target_profile_url)
 }
 
-export function formatHour(hour = 9) {
+export function formatHour(hour = 17) {
   return `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`
 }
 
@@ -229,6 +230,10 @@ export function emailSourceLabel(source?: string | null) {
   if (value === 'ai') return 'Gemini search'
   if (value === 'harvest_email') return 'Harvest email search'
   if (value === 'leads_scraper') return 'Peakydev leads scraper'
+  if (value === 'memo23_email') return 'Memo23 LinkedIn email finder'
+  if (value === 'bulkleads_email') return 'Bulkleads LinkedIn email finder'
+  if (value === 'pnda_email') return 'PNDA name and domain email finder'
+  if (value === 'domain_email') return 'Domain email finder'
   if (value === 'enrichment') return 'Profile enrichment'
   return value ? value.split('_').join(' ') : ''
 }

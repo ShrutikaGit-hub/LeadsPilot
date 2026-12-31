@@ -71,6 +71,7 @@ def _save_lead(campaign: dict, record: dict) -> bool:
             "provider": detect_provider(campaign.get("actor_id") or ""),
         },
         "updated_at": now,
+        "crawl_date": campaign.get("current_run_at") or campaign.get("last_run_at") or now,
     }
     existing = linkedin_leads.find_one({"campaign_id": campaign["_id"], "dedupe_key": record["dedupe_key"]})
     if existing:
@@ -82,6 +83,8 @@ def _save_lead(campaign: dict, record: dict) -> bool:
             for key in (*FORM_FILL_FIELDS, *EMAIL_FIELDS):
                 if key in existing:
                     doc[key] = existing[key]
+        if existing.get("crawl_date"):
+            doc["crawl_date"] = existing["crawl_date"]
         linkedin_leads.update_one({"_id": existing["_id"]}, {"$set": doc})
         return False
     doc["_id"] = str(uuid.uuid4())
@@ -128,7 +131,7 @@ def process_linkedin_campaign(campaign_id: str):
     date_range = campaign.get("date_range") or ""
 
     try:
-        _set_campaign(campaign_id, status="running", error="", retry_requested=False)
+        _set_campaign(campaign_id, status="running", error="", retry_requested=False, current_run_at=_now())
         campaign = _campaign(campaign_id) or campaign
         actor_input = build_actor_input(profile_url, max_results, date_range, actor_id)
         logger.info("LinkedIn campaign %s starting actor=%s input_keys=%s", campaign_id, actor_id, list(actor_input))
@@ -299,7 +302,7 @@ def _process_daily_campaign(campaign: dict):
     targets = {profile_slug(url): url for url in profiles if url}
 
     try:
-        _set_campaign(campaign_id, status="running", error="", retry_requested=False)
+        _set_campaign(campaign_id, status="running", error="", retry_requested=False, current_run_at=_now())
         actor_input = build_daily_actor_input(list(targets.values()), f"leadpilot-{campaign_id}", actor_id)
 
         run_id = (campaign.get("actor_run_id") or "").strip()

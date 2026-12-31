@@ -174,10 +174,10 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
   const showCommenter = leads.some(lead => lead.daily_campaign)
   return <>
     <div className="tableWrap">
-      <table className={`leadsTable ${showCampaignMeta || showCommenter ? 'withMeta' : ''}`}>
+      <table className="leadsTable withMeta">
         <thead>
           <tr>
-            {(showCampaignMeta || showCommenter) && <th>DATE</th>}
+            <th>DATE</th>
             {showCampaignMeta && <th>CAMPAIGN</th>}
             {showCommenter && <th>COMMENTED BY</th>}
             <th>NAME</th>
@@ -207,7 +207,7 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
             if (phone) links.push({ key: 'phone', href: `tel:${phone}`, label: phone, icon: <Phone size={13} /> })
             if (website) links.push({ key: 'website', href: externalHref(website), label: hostLabel(website), title: website, icon: <Globe2 size={13} />, external: true })
             return <tr key={lead.id}>
-              {(showCampaignMeta || showCommenter) && <td><ExpandableText content={formatDate(showCampaignMeta ? lead.created_at : lead.comment_date || lead.created_at)} lines={4} className="shortCell" /></td>}
+              <td><ExpandableText content={formatDate(lead.crawl_date || lead.created_at)} lines={4} className="shortCell" /></td>
               {showCampaignMeta && <td><ExpandableText content={lead.campaign_name || '—'} lines={4} className="shortCell" /></td>}
               {showCommenter && <td><Commenters lead={lead} /></td>}
               <td><ExpandableText content={text(lead.name || lead.lead?.name || lead.post?.author_name)} lines={4} className="shortCell" /></td>

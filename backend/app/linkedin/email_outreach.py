@@ -11,9 +11,9 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from ..config import GEMINI_API_KEY
+from ..config import COMPANY_PROFILE_URL, GEMINI_API_KEY
 from ..db import linkedin_campaigns, linkedin_leads
-from ..default_linkedin_ai_prompt import email_prompt
+from ..default_linkedin_ai_prompt import apply_company_profile_url, email_prompt
 from ..services import EMAIL_RE, crawl_website
 from .contact_lookup import LOOKUP_SOURCES, fill_and_save_missing_contacts, stored_other_info_email
 from .dedupe import visible
@@ -276,7 +276,8 @@ Write an outreach email for this LinkedIn lead.
 Personalize from the post first. Use the website only as supporting context.
 
 Follow these campaign instructions exactly:
-{email_prompt(campaign.get("email_ai_prompt"))}
+{apply_company_profile_url(email_prompt(campaign.get("email_ai_prompt")), COMPANY_PROFILE_URL)}
+Configured SocialChamps company profile URL: {COMPANY_PROFILE_URL or "(unavailable)"}
 {notes}
 {FINAL_CHECK}
 """
@@ -304,6 +305,15 @@ def maybe_queue_email_outreach(lead_id: str, campaign_id: str) -> bool:
     if not _email_enabled(campaign):
         return False
     if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
+        return False
+    lead = linkedin_leads.find_one({"_id": lead_id}, {"relevance": 1, "email_status": 1, "email_step": 1}) or {}
+    if lead.get("relevance") == "not_relevant":
+        _save_email(lead_id, {
+            "email_status": "skipped",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": "Lead was marked not relevant, so no email was sent.",
+        })
         return False
 
     claimed = linkedin_leads.find_one_and_update(
@@ -359,6 +369,14 @@ def start_email_outreach(campaign_id: str) -> bool:
     if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
         return False
     pending = pending_email_leads(campaign_id)
+    missing = []
+    for lead in pending:
+        if stored_other_info_email(lead):
+            continue
+        missing.append(_ensure_outreach_target(str(lead["_id"]), lead))
+    if missing:
+        fill_and_save_missing_contacts(missing)
+        pending = pending_email_leads(campaign_id)
     queued = 0
     for lead in pending:
         if maybe_queue_email_outreach(str(lead["_id"]), campaign_id):
@@ -447,6 +465,16 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         _save_email(lead_id, result)
         return result
 
+    if lead.get("relevance") == "not_relevant":
+        result = {
+            "email_status": "skipped",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": "Lead was marked not relevant, so no email was sent.",
+        }
+        _save_email(lead_id, result)
+        return result
+
     if not smtp_configured():
         result = {
             "email_status": "failed",
@@ -458,9 +486,6 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         return result
 
     lead = _ensure_outreach_target(lead_id, lead)
-    if not stored_other_info_email(lead):
-        fill_and_save_missing_contacts([lead])
-        lead = linkedin_leads.find_one({"_id": lead_id}) or lead
     recipient = _text(lead.get("email_to")).lower()
     source = _text(lead.get("email_source"))
     if not recipient:
