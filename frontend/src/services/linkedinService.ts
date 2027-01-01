@@ -85,7 +85,26 @@ export type LinkedInLead = {
   email_sent_at?: string | null
   next_email_at?: string | null
   email_sequence_active?: boolean
-  email_history?: { step?: number; sent_at?: string; to?: string; subject?: string; status?: string }[]
+  email_tracking?: boolean
+  email_opened_at?: string | null
+  email_open_count?: number | null
+  email_last_opened_at?: string | null
+  email_profile_clicked_at?: string | null
+  email_profile_click_count?: number | null
+  email_last_profile_clicked_at?: string | null
+  email_history?: {
+    step?: number
+    sent_at?: string
+    to?: string
+    subject?: string
+    status?: string
+    opened_at?: string
+    last_opened_at?: string
+    open_count?: number
+    profile_clicked_at?: string
+    last_profile_clicked_at?: string
+    profile_click_count?: number
+  }[]
   submit_page_message?: string | null
   form_qualification_detail?: string | null
   generated_message?: string | null
@@ -283,6 +302,25 @@ export function emailStatusPillClass(status?: string | null) {
   if (value === 'failed') return 'failed'
   if (value === 'queued' || value === 'sending') return 'queued'
   return 'queued'
+}
+
+export function emailEngagementLabel(lead: {
+  email_status?: string | null
+  email_tracking?: boolean
+  email_opened_at?: string | null
+  email_open_count?: number | null
+  email_profile_clicked_at?: string | null
+  email_profile_click_count?: number | null
+}) {
+  if (!lead.email_tracking || (lead.email_status !== 'sent' && lead.email_status !== 'stopped')) return ''
+  const parts = [lead.email_opened_at ? 'Opened' : 'Not opened']
+  if (lead.email_open_count && lead.email_open_count > 1) parts[0] = `Opened (${lead.email_open_count})`
+  if (lead.email_profile_clicked_at) {
+    parts.push(lead.email_profile_click_count && lead.email_profile_click_count > 1
+      ? `Profile clicked (${lead.email_profile_click_count})`
+      : 'Profile clicked')
+  }
+  return parts.join(' · ')
 }
 
 export function formFillPillClass(status?: string | null) {

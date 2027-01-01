@@ -42,6 +42,9 @@ EMAIL_FIELDS = (
     "email_to", "email_source", "email_status", "email_step", "email_subject", "email_message",
     "email_error", "email_sent_at", "next_email_at", "email_sequence_active",
     "email_history", "email_ai_status", "email_ai_error", "email_follow_up_days",
+    "email_track_token", "email_profile_url", "email_opened_at", "email_open_count",
+    "email_last_opened_at", "email_profile_clicked_at", "email_profile_click_count",
+    "email_last_profile_clicked_at",
 )
 
 
@@ -533,9 +536,19 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         lead, campaign, website, company, step,
     )
 
+    from ..email_tracking import new_track_token, tracking_enabled
+
+    track_token = new_track_token() if tracking_enabled() else ""
+    if not track_token:
+        logger.warning(
+            "PUBLIC_BASE_URL is not set; LinkedIn outreach email for lead %s will be sent without open or click tracking.",
+            lead_id,
+        )
+    profile_url = _text(COMPANY_PROFILE_URL)
     try:
         send_linkedin_outreach_email(
             recipient, subject, message, reply_to=_text(campaign.get("sender_email")),
+            track_token=track_token, profile_url=profile_url,
         )
     except Exception as exc:
         result = {
@@ -563,6 +576,12 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         "to": recipient,
         "subject": subject,
         "status": "sent",
+        **({
+            "track_token": track_token,
+            "profile_url": profile_url,
+            "open_count": 0,
+            "profile_click_count": 0,
+        } if track_token else {}),
     })
     result = {
         "email_status": "sent",
@@ -579,6 +598,8 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         "email_follow_up_days": intervals,
         "email_sequence_active": bool(nxt),
         "next_email_at": nxt,
+        "email_track_token": track_token or None,
+        "email_profile_url": profile_url or None,
     }
     _save_email(lead_id, result)
     logger.info(

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, Globe2, Mail, Phone, UserRound, X } from 'lucide-react'
-import { emailSourceLabel, emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, industryCategoryLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
+import { emailEngagementLabel, emailSourceLabel, emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, industryCategoryLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from '../LeadCells'
 
 function parseApiDate(value: string) {
@@ -43,6 +43,7 @@ function EmailCell({ lead, onView }: { lead: LinkedInLead; onView: () => void })
   const parts = [
     lead.email_to?.trim() || '',
     source ? `From: ${source}` : '',
+    emailEngagementLabel(lead),
     lead.email_error?.trim() || '',
     lead.email_sequence_active && lead.next_email_at ? `Next ${formatDateTime(lead.next_email_at)}` : '',
   ].filter(Boolean)
@@ -146,6 +147,8 @@ function EmailModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void
         <p><b>Category:</b> {industryCategoryLabel(lead)}</p>
         <p><b>Status:</b> {emailStatusLabel(lead.email_status, lead.email_step)}</p>
         {lead.email_sent_at && <p><b>Last sent:</b> {formatDateTime(lead.email_sent_at)}</p>}
+        {lead.email_tracking && <p><b>Opened:</b> {lead.email_opened_at ? `${formatDateTime(lead.email_opened_at)}${lead.email_open_count && lead.email_open_count > 1 ? ` · ${lead.email_open_count} times` : ''}` : 'Not opened'}</p>}
+        {lead.email_tracking && <p><b>Profile link:</b> {lead.email_profile_clicked_at ? `Clicked ${formatDateTime(lead.email_profile_clicked_at)}${lead.email_profile_click_count && lead.email_profile_click_count > 1 ? ` · ${lead.email_profile_click_count} times` : ''}` : 'Not clicked'}</p>}
         {lead.next_email_at && lead.email_sequence_active && <p><b>Next follow-up:</b> {formatDateTime(lead.next_email_at)}</p>}
         {lead.email_error && <p className="errorText">{lead.email_error}</p>}
       </div>
@@ -154,7 +157,7 @@ function EmailModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void
         <b>Send history</b>
         {history.map((item, index) => (
           <small key={`${item.step || index}-${item.sent_at || index}`}>
-            Email {item.step || index + 1}{item.sent_at ? ` · ${formatDateTime(item.sent_at)}` : ''}{item.to ? ` · ${item.to}` : ''}{item.subject ? ` · ${item.subject}` : ''}
+            Email {item.step || index + 1}{item.sent_at ? ` · ${formatDateTime(item.sent_at)}` : ''}{item.to ? ` · ${item.to}` : ''}{item.subject ? ` · ${item.subject}` : ''}{item.opened_at ? ` · Opened ${formatDateTime(item.opened_at)}` : ''}{item.profile_clicked_at ? ` · Profile clicked ${formatDateTime(item.profile_clicked_at)}` : ''}
           </small>
         ))}
       </div>}

@@ -93,6 +93,9 @@ export default function LinkedInLeads({
           <select aria-label="Email sending" value={emailStatus} onChange={e => onEmailStatus(e.target.value)}>
             <option value="">Email</option>
             <option value="sent">Sent</option>
+            <option value="opened">Opened</option>
+            <option value="not_opened">Not opened</option>
+            <option value="profile_clicked">Profile clicked</option>
             <option value="queued">Queued</option>
             <option value="failed">Failed</option>
             <option value="no_email">No email</option>

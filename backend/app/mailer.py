@@ -63,6 +63,7 @@ def build_email_message(
     html: str = "",
     reply_to: str = "",
     attach_signature: bool = False,
+    tracking_html: str = "",
 ) -> EmailMessage:
     message = EmailMessage()
     message["From"] = SMTP_FROM
@@ -72,6 +73,8 @@ def build_email_message(
         message["Reply-To"] = reply_to.strip()
     if attach_signature:
         text, html = with_signature(text, html)
+    if tracking_html:
+        html = f"{html.rstrip()}\n{tracking_html}" if html else tracking_html
     message.set_content(text)
     if html:
         message.add_alternative(html, subtype="html")
@@ -97,9 +100,11 @@ def send_email(
     html: str = "",
     reply_to: str = "",
     attach_signature: bool = False,
+    tracking_html: str = "",
 ) -> None:
     message = build_email_message(
         to, subject, text, html, reply_to=reply_to, attach_signature=attach_signature,
+        tracking_html=tracking_html,
     )
 
     context = ssl.create_default_context()
@@ -142,13 +147,38 @@ def send_password_reset_otp(to: str, name: str, otp: str, minutes: int) -> None:
     send_email(to, "Your LeadPilot password reset code", text, html)
 
 
-def send_linkedin_outreach_email(to: str, subject: str, body: str, reply_to: str = "") -> None:
+def send_linkedin_outreach_email(
+    to: str,
+    subject: str,
+    body: str,
+    reply_to: str = "",
+    track_token: str = "",
+    profile_url: str = "",
+) -> None:
     if not smtp_configured():
         raise RuntimeError("SMTP is not configured.")
-    escaped = html_escape(body or "").replace("\n", "<br>\n")
+    from .email_tracking import (
+        rewrite_profile_link_html,
+        rewrite_profile_link_text,
+        tracking_enabled,
+        tracking_pixel_html,
+    )
+
+    text_body = body or ""
+    html_source = text_body
+    tracking_html = ""
+    if tracking_enabled() and track_token:
+        text_body = rewrite_profile_link_text(text_body, track_token, profile_url)
+        tracking_html = tracking_pixel_html(track_token)
+    escaped = html_escape(html_source).replace("\n", "<br>\n")
+    if tracking_enabled() and track_token:
+        escaped = rewrite_profile_link_html(escaped, track_token, profile_url)
     html = f"""
     <div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#1f2933;line-height:1.5">
       <p>{escaped}</p>
     </div>
     """
-    send_email(to, subject, body, html, reply_to=reply_to, attach_signature=True)
+    send_email(
+        to, subject, text_body, html, reply_to=reply_to, attach_signature=True,
+        tracking_html=tracking_html,
+    )

@@ -304,6 +304,19 @@ def _lead_query(
             }]
         elif email_status == "queued":
             query["email_status"] = {"$in": ["queued", "sending"]}
+        elif email_status == "opened":
+            query["email_opened_at"] = {"$exists": True, "$nin": [None, ""]}
+        elif email_status == "not_opened":
+            query["email_status"] = "sent"
+            query["email_track_token"] = {"$exists": True, "$nin": [None, ""]}
+            query["$and"] = list(query.get("$and") or []) + [{
+                "$or": [
+                    {"email_opened_at": {"$in": [None, ""]}},
+                    {"email_opened_at": {"$exists": False}},
+                ]
+            }]
+        elif email_status == "profile_clicked":
+            query["email_profile_clicked_at"] = {"$exists": True, "$nin": [None, ""]}
         else:
             query["email_status"] = email_status
     created = {}
@@ -376,7 +389,21 @@ def _flatten_lead(doc, campaign_map=None):
     row["email_error"] = row.get("email_error") or ""
     row["email_subject"] = row.get("email_subject") or ""
     row["email_message"] = row.get("email_message") or ""
-    row["email_history"] = row.get("email_history") or []
+    history = []
+    tracked = bool(row.get("email_track_token"))
+    for item in row.get("email_history") or []:
+        if item.get("track_token"):
+            tracked = True
+        history.append({k: v for k, v in item.items() if k != "track_token"})
+    row["email_history"] = history
+    row["email_tracking"] = tracked
+    row["email_opened_at"] = row.get("email_opened_at") or None
+    row["email_open_count"] = int(row.get("email_open_count") or 0)
+    row["email_last_opened_at"] = row.get("email_last_opened_at") or None
+    row["email_profile_clicked_at"] = row.get("email_profile_clicked_at") or None
+    row["email_profile_click_count"] = int(row.get("email_profile_click_count") or 0)
+    row["email_last_profile_clicked_at"] = row.get("email_last_profile_clicked_at") or None
+    row.pop("email_track_token", None)
     row["relevance"] = row.get("relevance") or ""
     return row
 
@@ -392,6 +419,7 @@ def _workbook(rows, filename):
         "Business Phone", "Company LinkedIn", "Enrichment Status",
         "Outreach Company", "Form Fill Status", "Page Message", "Form Fill Detail", "AI Message",
         "Email To", "Email Status", "Email Step", "Next Email", "Email Error", "Email Subject", "Email Message",
+        "Email Opened", "Opened At", "Open Count", "Profile Link Clicked", "Profile Link Clicked At",
         "Relevance",
     ]
     sheet.append(headers)
@@ -431,9 +459,14 @@ def _workbook(rows, filename):
             lead.get("email_error") or "",
             lead.get("email_subject") or "",
             lead.get("email_message") or "",
+            "Yes" if lead.get("email_opened_at") else ("No" if lead.get("email_tracking") else ""),
+            str(lead.get("email_opened_at") or "")[:19],
+            lead.get("email_open_count") or "",
+            "Yes" if lead.get("email_profile_clicked_at") else ("No" if lead.get("email_tracking") else ""),
+            str(lead.get("email_profile_clicked_at") or "")[:19],
             {"relevant": "Relevant", "not_relevant": "Not relevant"}.get(lead.get("relevance"), ""),
         ])
-    widths = [24, 24, 38, 14, 24, 38, 28, 24, 32, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 16]
+    widths = [24, 24, 38, 14, 24, 38, 28, 24, 32, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 14, 22, 12, 18, 22, 16]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"

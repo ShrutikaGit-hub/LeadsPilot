@@ -41,5 +41,9 @@ try:
     )
     linkedin_leads.create_index([("industry_category_id", 1)], background=True)
     linkedin_leads.create_index([("industry_status", 1)], background=True)
+    linkedin_leads.create_index("email_track_token", background=True, sparse=True)
+    linkedin_leads.create_index("email_history.track_token", background=True, sparse=True)
+    linkedin_leads.create_index("email_opened_at", background=True, sparse=True)
+    linkedin_leads.create_index("email_profile_clicked_at", background=True, sparse=True)
 except Exception:
     pass

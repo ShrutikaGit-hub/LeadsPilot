@@ -133,3 +133,6 @@ LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR"
 LINKEDIN_SCHEDULE_TIMEZONE = _env_str("LINKEDIN_SCHEDULE_TIMEZONE", "Asia/Kolkata")
 # Public SocialChamps company profile link included in outreach emails. Leave blank to omit it.
 COMPANY_PROFILE_URL = _env_str("COMPANY_PROFILE_URL")
+# Public HTTPS origin of this backend, used in email open and click tracking links.
+# Example: https://leadpilot.example.com  Recipients must be able to reach this URL.
+PUBLIC_BASE_URL = _env_str("PUBLIC_BASE_URL").rstrip("/")

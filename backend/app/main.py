@@ -16,6 +16,7 @@ from bson import ObjectId
 from redis import Redis
 
 from .db import client, campaigns, leads, users, password_resets
+from .email_tracking import router as email_tracking_router
 from .linkedin.routes import router as linkedin_router
 from .linkedin.scheduler import start_scheduler, stop_scheduler
 from .config import (
@@ -60,6 +61,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(linkedin_router)
+app.include_router(email_tracking_router)
 
 
 @app.middleware("http")

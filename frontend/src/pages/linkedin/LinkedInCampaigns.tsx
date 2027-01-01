@@ -16,6 +16,9 @@ const FORM_STATUS_OPTIONS = [
 ]
 const EMAIL_STATUS_OPTIONS = [
   { value: 'sent', label: 'Sent' },
+  { value: 'opened', label: 'Opened' },
+  { value: 'not_opened', label: 'Not opened' },
+  { value: 'profile_clicked', label: 'Profile clicked' },
   { value: 'queued', label: 'Queued' },
   { value: 'failed', label: 'Failed' },
   { value: 'no_email', label: 'No email' },
