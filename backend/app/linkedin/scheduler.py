@@ -1,12 +1,13 @@
 """Daily scheduling for LinkedIn campaigns."""
 import logging
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pymongo import ReturnDocument
 
-from ..config import LINKEDIN_DAILY_RUN_HOUR, LINKEDIN_SCHEDULE_TIMEZONE
+from ..config import LINKEDIN_DAILY_RUN_HOUR, LINKEDIN_FOLLOW_UP_HOUR, LINKEDIN_SCHEDULE_TIMEZONE
 from ..db import linkedin_campaigns, linkedin_leads
 from .dedupe import dedupe_existing_posts
 
@@ -15,6 +16,10 @@ logger = logging.getLogger("leadpilot.linkedin.scheduler")
 DAILY = "daily"
 IDLE_STATUSES = ("scheduled", "completed", "failed", "cancelled")
 CHECK_INTERVAL_SECONDS = 30
+BOUNCE_CHECK_SECONDS = 300
+_last_bounce_check = None
+SENT_COPY_CHECK_SECONDS = 60
+_last_sent_copy_check = None
 
 _stop = threading.Event()
 _thread = None
@@ -216,11 +221,49 @@ def sync_schedule_hour(now: datetime = None) -> int:
     return updated
 
 
+def reschedule_follow_ups_to_hour(now: datetime = None) -> int:
+    """Move pending follow-ups onto the configured local hour."""
+    from .email_outreach import campaign_follow_up_days, next_email_at
+
+    now = now or datetime.now(timezone.utc)
+    moved = 0
+    for lead in linkedin_leads.find(
+        {"email_sequence_active": True, "email_status": "sent", "next_email_at": {"$ne": None}},
+        {"email_sent_at": 1, "email_step": 1, "email_follow_up_days": 1, "campaign_id": 1, "next_email_at": 1},
+    ):
+        sent = lead.get("email_sent_at")
+        step = int(lead.get("email_step") or 0)
+        if not sent or step < 1:
+            continue
+        campaign = linkedin_campaigns.find_one({"_id": lead.get("campaign_id")}, {"email_follow_up_days": 1}) or {}
+        intervals = lead.get("email_follow_up_days")
+        if intervals is None:
+            intervals = campaign_follow_up_days(campaign)
+        due = next_email_at(sent, step, intervals)
+        if not due:
+            continue
+        current = lead.get("next_email_at")
+        if current and current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        if current and abs((current - due).total_seconds()) < 60:
+            continue
+        linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": {"next_email_at": due, "updated_at": now}})
+        moved += 1
+    if moved:
+        logger.info("Moved %d pending LinkedIn follow-ups to %02d:00", moved, LINKEDIN_FOLLOW_UP_HOUR)
+    return moved
+
+
 def _loop():
+    global _last_bounce_check, _last_sent_copy_check
     try:
         sync_schedule_hour()
     except Exception:
         logger.exception("Could not update LinkedIn daily run hour")
+    try:
+        reschedule_follow_ups_to_hour()
+    except Exception:
+        logger.exception("Could not move LinkedIn follow-ups to the send hour")
     try:
         dedupe_existing_posts()
     except Exception:
@@ -230,10 +273,30 @@ def _loop():
             dispatch_due_campaigns()
         except Exception:
             logger.exception("LinkedIn daily scheduler check failed")
+        # Bounces are checked first so a bounced lead is not sent another follow-up.
+        if _last_bounce_check is None or time.monotonic() - _last_bounce_check >= BOUNCE_CHECK_SECONDS:
+            _last_bounce_check = time.monotonic()
+            try:
+                from .bounces import check_bounces
+                check_bounces()
+            except Exception:
+                logger.exception("LinkedIn bounce check failed")
+            try:
+                from ..email_tracking import clean_stored_tracking
+                clean_stored_tracking()
+            except Exception:
+                logger.exception("Could not clean email tracking data")
         try:
             dispatch_due_emails()
         except Exception:
             logger.exception("LinkedIn email follow-up check failed")
+        if _last_sent_copy_check is None or time.monotonic() - _last_sent_copy_check >= SENT_COPY_CHECK_SECONDS:
+            _last_sent_copy_check = time.monotonic()
+            try:
+                from .sent_copy import clean_sent_copies
+                clean_sent_copies()
+            except Exception:
+                logger.exception("LinkedIn Sent copy cleanup failed")
         _stop.wait(CHECK_INTERVAL_SECONDS)
 
 

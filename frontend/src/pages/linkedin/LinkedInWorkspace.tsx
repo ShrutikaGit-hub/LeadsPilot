@@ -6,8 +6,9 @@ import { formatHour, isDaily, linkedinService, type LeadRelevance, type LinkedIn
 import LinkedInCampaigns from './LinkedInCampaigns'
 import LinkedInDashboard from './LinkedInDashboard'
 import LinkedInLeads from './LinkedInLeads'
+import LinkedInReportPage from './LinkedInReport'
 
-export type LinkedInTab = 'linkedin-dashboard' | 'linkedin-campaigns' | 'linkedin-leads' | 'linkedin-campaign'
+export type LinkedInTab = 'linkedin-dashboard' | 'linkedin-campaigns' | 'linkedin-leads' | 'linkedin-campaign' | 'linkedin-report'
 
 const ACTIVE = ['pending', 'queued', 'running', 'enriching', 'processing_submissions']
 
@@ -383,7 +384,9 @@ export default function LinkedInWorkspace({
       onEditCampaign={campaign => setEditingCampaignId(campaign.id)}
       onDelete={deleteCampaign}
     />}
+    {tab === 'linkedin-report' && <LinkedInReportPage token={token} campaigns={campaigns} />}
     {tab === 'linkedin-leads' && <LinkedInLeads
+      token={token}
       campaigns={campaigns}
       leads={allLeads}
       total={allTotal}
@@ -411,6 +414,7 @@ export default function LinkedInWorkspace({
       onToDate={value => { setToDate(value); setPage(1) }}
       onPage={setPage}
       onExport={exportLeads}
+      onReleased={() => { loadOverview(); loadAllLeads(page) }}
     />}
     {editingCampaign && <EditCampaignForm
       campaign={editingCampaign}

@@ -1298,6 +1298,8 @@ def _fill_form_fields(chosen, values, preferences):
             if m["required"]:
                 missing.append(f"{label} (no value for '{kind or 'unknown'}' field)")
             continue
+        if kind == "message" and values.get("fit_message") and values.get("message"):
+            value = values["fit_message"](m.get("maxlength") or 0)
         value = _fit_value(kind or "unknown", value, m)
         try:
             _type_value(field, value)
@@ -1592,7 +1594,7 @@ def _extract_submit_feedback(before_text, after_text, errors=None, patterns=()):
 
 
 def submit_contact_form(url, sender, message, subject="Business enquiry", qualification=None,
-                        dry_run=False, city="", state="", country=""):
+                        dry_run=False, city="", state="", country="", fit_message=None):
     """
     Fill the best qualified visible form-like area. CAPTCHA is never bypassed.
     Explicit confirmation is required for a 'confirmed' result. dry_run fills
@@ -1641,6 +1643,8 @@ def submit_contact_form(url, sender, message, subject="Business enquiry", qualif
                     )
 
                 values = _sender_values(sender, subject, message, city, state, country)
+                if fit_message:
+                    values["fit_message"] = fit_message
                 preferences = _fill_preferences(subject, city, state, country)
                 filled, missing = _fill_form_fields(chosen, values, preferences)
                 dd_filled, dd_missing = _fill_custom_dropdowns(page, frame, chosen, preferred=preferences)

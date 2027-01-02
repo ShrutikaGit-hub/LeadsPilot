@@ -2,6 +2,7 @@ import logging
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import make_msgid
 from html import escape as html_escape
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def with_signature(text: str, html: str = "") -> tuple[str, str]:
     signed_text = f"{body}\n\n{PLAIN_SIGNATURE}" if body else PLAIN_SIGNATURE
     markup = signature_html()
     if html:
-        signed_html = f"{html.rstrip()}<br><br>\n{markup}"
+        signed_html = f"{html.rstrip()}\n{markup}"
     else:
         escaped = html_escape(body).replace("\n", "<br>\n")
         signed_html = (
@@ -64,11 +65,20 @@ def build_email_message(
     reply_to: str = "",
     attach_signature: bool = False,
     tracking_html: str = "",
+    message_id: str = "",
+    in_reply_to: str = "",
+    references: str = "",
 ) -> EmailMessage:
     message = EmailMessage()
     message["From"] = SMTP_FROM
     message["To"] = to
     message["Subject"] = subject
+    if message_id:
+        message["Message-ID"] = message_id
+    if in_reply_to:
+        message["In-Reply-To"] = in_reply_to
+    if references:
+        message["References"] = references
     if reply_to and reply_to.strip() and reply_to.strip() != SMTP_FROM:
         message["Reply-To"] = reply_to.strip()
     if attach_signature:
@@ -101,10 +111,14 @@ def send_email(
     reply_to: str = "",
     attach_signature: bool = False,
     tracking_html: str = "",
-) -> None:
+    message_id: str = "",
+    in_reply_to: str = "",
+    references: str = "",
+) -> str:
     message = build_email_message(
         to, subject, text, html, reply_to=reply_to, attach_signature=attach_signature,
-        tracking_html=tracking_html,
+        tracking_html=tracking_html, message_id=message_id, in_reply_to=in_reply_to,
+        references=references,
     )
 
     context = ssl.create_default_context()
@@ -118,6 +132,7 @@ def send_email(
         if SMTP_USERNAME:
             server.login(SMTP_USERNAME, SMTP_PASSWORD)
         server.send_message(message)
+    return message.get("Message-ID") or message_id
 
 
 def send_password_reset_otp(to: str, name: str, otp: str, minutes: int) -> None:
@@ -154,7 +169,9 @@ def send_linkedin_outreach_email(
     reply_to: str = "",
     track_token: str = "",
     profile_url: str = "",
-) -> None:
+    in_reply_to: str = "",
+    references: str = "",
+) -> str:
     if not smtp_configured():
         raise RuntimeError("SMTP is not configured.")
     from .email_tracking import (
@@ -174,11 +191,14 @@ def send_linkedin_outreach_email(
     if tracking_enabled() and track_token:
         escaped = rewrite_profile_link_html(escaped, track_token, profile_url)
     html = f"""
-    <div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#1f2933;line-height:1.5">
-      <p>{escaped}</p>
+    <div style="font-family:Arial,sans-serif;color:#1f2933;line-height:1.5">
+      <p style="margin:0 0 16px">{escaped}</p>
     </div>
     """
-    send_email(
+    domain = (SMTP_FROM or "").rsplit("@", 1)[-1] or "localhost"
+    message_id = make_msgid(domain=domain)
+    return send_email(
         to, subject, text_body, html, reply_to=reply_to, attach_signature=True,
-        tracking_html=tracking_html,
+        tracking_html=tracking_html, message_id=message_id,
+        in_reply_to=in_reply_to, references=references,
     )

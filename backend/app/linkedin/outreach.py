@@ -22,6 +22,7 @@ from ..services import (
     submit_contact_form,
 )
 from .dedupe import visible
+from .form_tracking import TRACKING_FIELDS, finish_form_message, prepare_form_message
 from .urls import is_linkedin_url
 
 logger = logging.getLogger("leadpilot.linkedin.outreach")
@@ -52,6 +53,7 @@ FORM_FILL_FIELDS = (
     "outreach_company", "outreach_website", "website_source", "company_source",
     "submission_state", "form_fields_filled", "form_fields_missing", "site_key",
     "submission_started_at", "submission_completed_at",
+    *TRACKING_FIELDS,
 )
 
 
@@ -411,6 +413,7 @@ Follow these campaign instructions exactly:
 {ai_prompt}
 
 {FINAL_CHECK}
+- End with the call to action. Leave out the sign-off, signature, and company profile link; they are added automatically.
 """
     try:
         message = plain_text(_gemini_generate(prompt, tools=website_tools(website)))
@@ -434,6 +437,49 @@ def pending_form_leads(campaign_id: str) -> list[dict]:
             continue
         pending.append(lead)
     return pending
+
+
+def queue_released_lead_form(lead: dict, campaign_id: str) -> bool:
+    """Queue form filling for one lead released from noise."""
+    from ..tasks import submit_linkedin_lead_task
+
+    campaign = linkedin_campaigns.find_one({"_id": campaign_id}) or {}
+    if not campaign.get("form_fill_enabled") or not campaign.get("authorized_outreach"):
+        return False
+    if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
+        return False
+    if lead.get("submission_state") in ("queued", "processing", "done"):
+        return False
+    now = _now()
+    # Join a batch in progress, or start a new one when the campaign is idle.
+    joined = linkedin_campaigns.update_one(
+        {"_id": campaign_id, "status": "processing_submissions"},
+        {"$inc": {"submission_total": 1}, "$set": {"updated_at": now}},
+    ).modified_count
+    if not joined and not linkedin_campaigns.update_one(
+        {"_id": campaign_id, "status": {"$in": ["completed", "scheduled"]}},
+        {"$set": {"status": "processing_submissions", "submission_total": 1, "submission_completed": 0,
+                  "released_batch_only": True, "updated_at": now, "error": ""}},
+    ).modified_count:
+        return False  # A run in progress, or the next one, picks the lead up.
+    linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": {
+        "submission_state": "queued",
+        "form_submit_status": "queued",
+        "form_submit_message": "Waiting to fill the company contact form.",
+        "released_batch_pending": True,
+        "updated_at": now,
+    }})
+    try:
+        submit_linkedin_lead_task.apply_async(args=[str(lead["_id"]), campaign_id], queue="browser")
+    except Exception as exc:
+        logger.exception("Could not queue LinkedIn form fill for lead %s", lead["_id"])
+        _complete_lead(str(lead["_id"]), campaign_id, {
+            "form_submit_status": "failed",
+            "form_submit_message": f"Could not queue form filling: {str(exc)[:200]}",
+            "ai_message_status": "not_generated",
+        })
+        return False
+    return True
 
 
 def start_form_filling(campaign_id: str) -> bool:
@@ -461,6 +507,7 @@ def start_form_filling(campaign_id: str) -> bool:
         "status": "processing_submissions",
         "submission_total": len(pending),
         "submission_completed": 0,
+        "released_batch_only": False,
         "updated_at": now,
         "error": "",
     }})
@@ -498,13 +545,23 @@ def finalize_form_filling(campaign_id: str):
     if campaign.get("status") == "processing_submissions" and done >= total:
         from .contact_lookup import fill_and_save_missing_contacts, stored_other_info_email
         from .dedupe import visible
-        from .email_outreach import start_email_outreach
+        from .email_outreach import maybe_queue_email_outreach, pending_email_leads, start_email_outreach
 
-        leads = list(linkedin_leads.find(visible({"campaign_id": campaign_id})))
+        # A batch started by releasing noise leads must not contact other leads.
+        released_only = bool(campaign.get("released_batch_only"))
+        scope = {"campaign_id": campaign_id, **({"released_batch_pending": True} if released_only else {})}
+        leads = list(linkedin_leads.find(visible(scope)))
         missing = [lead for lead in leads if not stored_other_info_email(lead)]
         if missing:
             fill_and_save_missing_contacts(missing)
-        start_email_outreach(campaign_id)
+        if released_only:
+            for lead in pending_email_leads(campaign_id):
+                if lead.get("released_batch_pending"):
+                    maybe_queue_email_outreach(str(lead["_id"]), campaign_id)
+        else:
+            start_email_outreach(campaign_id)
+        linkedin_leads.update_many({"campaign_id": campaign_id, "released_batch_pending": True},
+                                   {"$unset": {"released_batch_pending": ""}})
         linkedin_campaigns.update_one({"_id": campaign_id}, {"$set": {
             "status": "completed",
             "completed_at": _now(),
@@ -570,6 +627,8 @@ def process_linkedin_lead_form(lead_id: str, campaign_id: str) -> dict:
     lead = linkedin_leads.find_one({"_id": lead_id})
     if not lead:
         return {"form_submit_status": "failed", "form_submit_message": "Lead was not found."}
+    if lead.get("noise_status") == "noise":
+        return {"status": "noise"}
 
     if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
         result = {
@@ -686,10 +745,13 @@ def process_linkedin_lead_form(lead_id: str, campaign_id: str) -> dict:
         "company": campaign.get("sender_company") or "",
         "website": campaign.get("sender_website") or "",
     }
+    prepared = prepare_form_message(lead, campaign, message)
+    message = prepared["stored"]
     submit = submit_contact_form(
-        found_on, sender, message, campaign.get("message_subject") or "Business enquiry",
-        qualification=qualification,
+        found_on, sender, prepared["submitted"], campaign.get("message_subject") or "Business enquiry",
+        qualification=qualification, fit_message=prepared["fit"],
     )
+    finish_form_message(lead_id, prepared)
     result = {
         **resolved,
         **qualification,

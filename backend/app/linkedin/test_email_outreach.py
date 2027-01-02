@@ -15,21 +15,33 @@ from app.linkedin.email_outreach import (
     next_email_at,
     parse_follow_up_days,
     resolve_recipient_email,
+    with_sign_off,
     split_email,
+    thread_headers,
+    thread_subject,
 )
 
 
 def test_default_follow_up_sequence_is_two_two_one():
     assert FOLLOW_UP_INTERVAL_DAYS == (2, 2, 1)
+    from zoneinfo import ZoneInfo
     sent = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
-    assert next_email_at(sent, 1) == sent + timedelta(days=2)
-    assert next_email_at(sent, 2) == sent + timedelta(days=2)
-    assert next_email_at(sent, 3) == sent + timedelta(days=1)
+    zone = ZoneInfo("Asia/Kolkata")
+    def at_three(days):
+        local = (sent.astimezone(zone) + timedelta(days=days)).replace(hour=15, minute=0, second=0, microsecond=0)
+        return local.astimezone(timezone.utc)
+    assert next_email_at(sent, 1) == at_three(2)
+    assert next_email_at(sent, 2) == at_three(2)
+    assert next_email_at(sent, 3) == at_three(1)
     assert next_email_at(sent, 4) is None
-    assert next_email_at(sent, 1, [3, 5]) == sent + timedelta(days=3)
-    assert next_email_at(sent, 2, [3, 5]) == sent + timedelta(days=5)
+    assert next_email_at(sent, 1, [3, 5]) == at_three(3)
+    assert next_email_at(sent, 2, [3, 5]) == at_three(5)
     assert next_email_at(sent, 3, [3, 5]) is None
     assert next_email_at(sent, 1, []) is None
+    assert thread_subject("SEO support", 1) == "SEO support"
+    assert thread_subject("SEO support", 2) == "Re: SEO support"
+    assert thread_subject("Re: SEO support", 3) == "Re: SEO support"
+    assert thread_headers([{"message_id": "<one@leadpilot>"}, {"message_id": "<two@leadpilot>"}]) == ("<two@leadpilot>", "<one@leadpilot> <two@leadpilot>")
 
 
 def test_parse_follow_up_days():
@@ -157,7 +169,7 @@ def test_first_email_uses_email_prompt_not_form_message(monkeypatch):
     monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", fake_generate)
     lead = {"generated_message": "FORM TEXT", "form_submit_status": "confirmed", "post": {"content": "Need SEO"}}
     campaign = {"ai_prompt": "FORM PROMPT", "email_ai_prompt": "EMAIL PROMPT", "message_subject": "Business enquiry"}
-    assert generate_linkedin_email(lead, campaign, "", "Acme", 1) == ("SEO support", "Hi Asha", "generated", "")
+    assert generate_linkedin_email(lead, campaign, "", "Acme", 1) == ("SEO support", "Hi Asha\n\nBest regards,", "generated", "")
     assert "EMAIL PROMPT" in prompts[0] and "FORM PROMPT" not in prompts[0]
     assert "Submission history" in prompts[0] and "FORM TEXT" in prompts[0]
 
@@ -176,7 +188,7 @@ def test_follow_up_keeps_first_subject(monkeypatch):
     monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", fake_generate)
     lead = {"email_subject": "SEO support", "email_message": "FIRST EMAIL", "email_ai_status": "generated"}
     subject, body, _, _ = generate_linkedin_email(lead, {}, "", "Acme", 2)
-    assert (subject, body) == ("SEO support", "Short follow-up")
+    assert (subject, body) == ("SEO support", "Short follow-up\n\nBest regards,")
     assert "FIRST EMAIL" in prompts[0] and "follow-up email 2 of 4" in prompts[0]
 
 
@@ -187,10 +199,23 @@ def test_email_fallback_and_retry(monkeypatch):
     monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", broken)
     campaign = {"message_subject": "Business enquiry", "message_template": "Hi {{business_name}}"}
     subject, body, status, _ = generate_linkedin_email({}, campaign, "", "Acme", 1)
-    assert (subject, body, status) == ("Business enquiry", "Hi Acme", "fallback_error")
+    assert (subject, body, status) == ("Business enquiry", "Hi Acme\n\nBest regards,", "fallback_error")
     # An AI email that failed to send is reused; fallback text is not.
     unsent = {"email_subject": "SEO", "email_message": "Hi", "email_ai_status": "generated"}
-    assert generate_linkedin_email(unsent, campaign, "", "Acme", 1) == ("SEO", "Hi", "reused", "")
+    assert generate_linkedin_email(unsent, campaign, "", "Acme", 1) == ("SEO", "Hi\n\nBest regards,", "reused", "")
+
+
+def test_email_ends_with_sign_off_only(monkeypatch):
+    profile = "https://drive.google.com/file/d/" + "x" * 80 + "/view"
+    monkeypatch.setattr("app.linkedin.email_outreach.COMPANY_PROFILE_URL", profile)
+    body = f"Hi Asha,\n\nSee our profile: {profile}\n\nOpen to a chat?"
+    expected = f"{body}\n\nBest regards,"
+    for ending in ("", "\n\nBest regards,", "\n\nRegards",
+                   "\n\nBest regards,\nKarina Nimkar\nSocialChamps Media Pvt. Ltd.\nhttps://socialchamps.com/",
+                   "\n\nKarina Nimkar\nSocialChamps Media Pvt. Ltd."):
+        assert with_sign_off(body + ending, "Karina Nimkar") == expected
+    moved = with_sign_off(f"Hi Asha,\n\nOpen to a chat?\n\nBest regards,\nKarina Nimkar\n{profile}")
+    assert profile in moved and "Karina" not in moved and moved.endswith("Best regards,")
 
 
 def test_lead_times_are_marked_utc():
@@ -251,4 +276,5 @@ if __name__ == "__main__":
     test_first_email_uses_email_prompt_not_form_message(dummy)
     test_follow_up_keeps_first_subject(dummy)
     test_email_fallback_and_retry(dummy)
+    test_email_ends_with_sign_off_only(dummy)
     print("linkedin email outreach tests passed")

@@ -29,6 +29,16 @@ def test_outreach_message_embeds_signature_images():
         assert f"<{cid}>" in attached
 
 
+def test_follow_up_keeps_the_thread_headers():
+    message = build_email_message(
+        "lead@acme.example", "Re: Hello", "Hi again.",
+        message_id="<two@leadpilot>", in_reply_to="<one@leadpilot>", references="<one@leadpilot>",
+    )
+    assert message["Message-ID"] == "<two@leadpilot>"
+    assert message["In-Reply-To"] == "<one@leadpilot>"
+    assert message["References"] == "<one@leadpilot>"
+
+
 def test_plain_email_does_not_attach_signature_by_default():
     message = build_email_message("user@acme.example", "Reset", "Code 123", "<p>Code 123</p>")
     html = [part.get_content() for part in message.walk() if part.get_content_type() == "text/html"][0]
@@ -39,5 +49,6 @@ def test_plain_email_does_not_attach_signature_by_default():
 if __name__ == "__main__":
     test_signature_is_appended_to_text_and_html()
     test_outreach_message_embeds_signature_images()
+    test_follow_up_keeps_the_thread_headers()
     test_plain_email_does_not_attach_signature_by_default()
     print("mailer signature tests passed")

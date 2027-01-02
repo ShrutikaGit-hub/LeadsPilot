@@ -1,9 +1,13 @@
-import { Download, Search } from 'lucide-react'
+import { useState } from 'react'
+import { Activity, Download, FilterX, Search, Users } from 'lucide-react'
+import NoiseLeads from '../../components/linkedin/NoiseLeads'
+import EmailTracking from '../../components/linkedin/EmailTracking'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
 import { INDUSTRY_CATEGORIES, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
 
 export default function LinkedInLeads({
+  token,
   campaigns,
   leads,
   total,
@@ -31,7 +35,10 @@ export default function LinkedInLeads({
   onToDate,
   onPage,
   onExport,
+  onReleased,
 }: {
+  onReleased: () => void
+  token: string
   campaigns: LinkedInCampaign[]
   leads: LinkedInLead[]
   total: number
@@ -60,12 +67,31 @@ export default function LinkedInLeads({
   onPage: (value: number) => void
   onExport: () => void
 }) {
+  const [view, setView] = useState<'leads' | 'tracking' | 'noise'>('leads')
   const filtersActive = Boolean(search || campaignId || profiles.length || formStatus || emailStatus || relevance || industry || fromDate || toDate)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <section className="panel campaignLeadsPanel linkedinLeadsPanel">
     <div className="panelHead">
       <div><h2>All leads</h2><p>{total} lead{total === 1 ? '' : 's'} across all campaigns</p></div>
     </div>
+    <div className="adminTabs campaignViewTabs">
+      <button type="button" className={`secondary ${view === 'leads' ? 'activeTab' : ''}`} aria-pressed={view === 'leads'} onClick={() => setView('leads')}><Users size={15} /> Leads</button>
+      <button type="button" className={`secondary ${view === 'tracking' ? 'activeTab' : ''}`} aria-pressed={view === 'tracking'} onClick={() => setView('tracking')}><Activity size={15} /> Tracking</button>
+      <button type="button" className={`secondary ${view === 'noise' ? 'activeTab' : ''}`} aria-pressed={view === 'noise'} onClick={() => setView('noise')}><FilterX size={15} /> Noise</button>
+    </div>
+    {view !== 'leads' ? <>
+      <div className="filterRow linkedinFilterRow">
+        <label className="inlineField">
+          <select className="campaignSelect" aria-label="Campaign" value={campaignId} onChange={e => onCampaignId(e.target.value)}>
+            <option value="">All campaigns</option>
+            {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      </div>
+      {view === 'noise'
+        ? <NoiseLeads key={campaignId || 'all'} token={token} campaignId={campaignId} showCampaign={!campaignId} onReleased={onReleased} />
+        : <EmailTracking key={campaignId || 'all'} token={token} campaignId={campaignId} showCampaign={!campaignId} />}
+    </> : <>
     <div className="filterRow linkedinFilterRow">
         <label className="inlineField">From<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>
         <label className="inlineField">To<input type="date" value={toDate} onChange={e => onToDate(e.target.value)} /></label>
@@ -101,6 +127,7 @@ export default function LinkedInLeads({
             <option value="no_email">No email</option>
             <option value="skipped">Skipped</option>
             <option value="stopped">Stopped</option>
+            <option value="bounced">Bounced</option>
             <option value="not_requested">Not requested</option>
           </select>
         </label>
@@ -133,5 +160,6 @@ export default function LinkedInLeads({
       <small>Page {page} of {pages}</small>
       <button type="button" className="secondary" disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
     </div>}
+    </>}
   </section>
 }

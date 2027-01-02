@@ -8,7 +8,9 @@ from .urls import profile_slug
 
 logger = logging.getLogger("leadpilot.linkedin.dedupe")
 
-VISIBLE = {"duplicate_of": None}
+# Noise leads are left out of every list, count, and processing step.
+VISIBLE = {"duplicate_of": None, "noise_status": {"$ne": "noise"}}
+NOISE_ONLY = {"duplicate_of": None, "noise_status": "noise"}
 
 
 def visible(query: dict = None) -> dict:
@@ -25,7 +27,7 @@ def lead_post_key(doc: dict) -> str:
 
 def find_post_lead(campaign_id, key: str):
     return linkedin_leads.find_one(
-        visible({"campaign_id": campaign_id, "post_key": key}),
+        {"campaign_id": campaign_id, "post_key": key, "duplicate_of": None},
         {"target_profile": 1, "also_commented": 1},
     )
 

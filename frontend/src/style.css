@@ -1270,7 +1270,14 @@ a:hover {
     min-width: 900px;
 }
 
-@media (max-width: 1680px) {
+@media (max-width: 1680px) and (min-width: 1280px) {
+    .linkedinCampaignWorkspace {
+        grid-template-columns: 190px minmax(0, 1fr);
+        gap: 10px;
+    }
+}
+
+@media (max-width: 1279px) {
     .linkedinCampaignWorkspace {
         grid-template-columns: 1fr;
     }
@@ -2365,6 +2372,51 @@ tbody tr:hover { background: #f1faf5; }
 .trackingToggle svg { flex: none; }
 .trackingSub { display: block; margin-top: 3px; color: #7a8880; }
 .trackingDetail td { background: #f6faf8; }
+.noiseTable tbody td:first-child { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.linkedinLeadsPanel .noiseTable .expandableCell.noisePost { min-width: 280px; max-width: 560px; }
+.noiseKeywords { display: flex; flex-wrap: wrap; gap: 4px; max-width: 220px; }
+.noiseKeywords span { padding: 2px 8px; border-radius: 999px; background: #fbf1dc; color: #8a6414; font-size: 11px; }
+.relevanceBtn:disabled { opacity: .6; cursor: wait; }
+
+.linkedinReport { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.linkedinReport > *, .reportGrid > * { margin: 0; min-width: 0; }
+.reportGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.reportGrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.reportHead .panelHead { border-radius: 16px; border-bottom: 0; }
+.reportGrid .reportLayout { grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 20px; padding: 20px; }
+.reportFunnel { display: grid; gap: 14px; padding: 22px 20px; font-size: 13px; }
+.reportFunnel > div { display: grid; grid-template-columns: 160px minmax(0, 1fr) 40px; gap: 12px; align-items: center; }
+.reportFunnel b { text-align: right; }
+.funnelBar { height: 16px; background: #edf3f0; border-radius: 8px; overflow: hidden; }
+.funnelBar i { display: block; height: 100%; background: linear-gradient(90deg, #16845c, #3fae84); border-radius: 8px; }
+.trendLegend { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 20px 0; font-size: 12px; color: #59685f; }
+.trendLegend span { display: inline-flex; align-items: center; gap: 6px; }
+.reportTrend { display: flex; gap: 6px; height: 230px; padding: 34px 20px 18px; box-sizing: border-box; }
+.trendDay { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.trendBars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 3px; border-bottom: 1px solid #dfe8e3; }
+.trendBars > div { position: relative; flex: 1; max-width: 26px; border-radius: 4px 4px 0 0; }
+.trendBars small { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 11px; color: #59685f; }
+.trendDay > span { font-size: 11px; color: #7a8880; white-space: nowrap; max-width: 100%; overflow: hidden; }
+.reportGrid.three .reportLayout { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 20px 20px; }
+.reportGrid.three .pieWrap { width: min(190px, 100%); }
+.reportGrid.three .reportFunnel > div { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.reportGrid.three .funnelBar { grid-column: 1 / -1; grid-row: 2; height: 12px; }
+.reportGrid.three .trendLegend { gap: 8px 14px; }
+.reportGrid.three .reportTrend { height: 300px; }
+.reportTrend.dense { gap: 2px; }
+.reportTrend.dense .trendBars { gap: 0; }
+.reportTrend.dense .trendDay > span { max-width: none; overflow: visible; }
+@media (max-width: 1200px) {
+    .reportGrid.three { grid-template-columns: minmax(0, 1fr); }
+    .reportGrid.three .reportTrend { height: 230px; }
+}
+@media (max-width: 1100px) {
+    .reportGrid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+    .reportGrid .reportLayout { grid-template-columns: 1fr; }
+    .reportFunnel > div { grid-template-columns: 110px minmax(0, 1fr) 32px; }
+}
 
 footer { justify-content: center; padding: 14px 3px; }
 
@@ -2372,3 +2424,30 @@ footer { justify-content: center; padding: 14px 3px; }
     .sidebar { position: static; height: auto; }
     .topActions { padding: 6px 10px; }
 }
+
+/* LinkedIn leads: fit every column on screen and keep rows a similar height. */
+@media (max-width: 1680px) and (min-width: 1280px) {
+    .shell:has(.linkedinLeadsPanel) .sidebar { width: 205px; padding-left: 10px; padding-right: 10px; }
+    .shell:has(.linkedinLeadsPanel) .sidebar .safe small { overflow-wrap: anywhere; }
+    .main:has(.linkedinLeadsPanel) { padding-left: 10px; padding-right: 10px; }
+    .linkedinCampaignWorkspace .campaignItem { padding: 12px; }
+    .linkedinCampaignWorkspace .campaignItem:hover { padding-left: 15px; }
+    .linkedinCampaignWorkspace .campaignItemTop { flex-wrap: wrap; }
+}
+.linkedinLeadsPanel table.leadsTable.linkedinFitTable { table-layout: fixed; width: 100%; min-width: 900px; }
+.linkedinFitTable th, .linkedinFitTable td { padding: 8px 5px; overflow-wrap: anywhere; }
+.linkedinFitTable th { letter-spacing: .3px; }
+.linkedinFitTable tbody tr { height: 138px; }
+.linkedinLeadsPanel .linkedinFitTable .expandableCell,
+.linkedinLeadsPanel .linkedinFitTable .otherInfo { min-width: 0; max-width: none; width: 100%; }
+.linkedinFitTable .expandableText { line-height: 16px; }
+.linkedinFitTable .readMoreBtn { padding-top: 2px; line-height: 16px; }
+.linkedinFitTable .otherInfo { gap: 5px; line-height: 16px; }
+.linkedinFitTable .mergedStatusCell { gap: 4px; }
+.linkedinFitTable .aiMessageBtn { padding: 4px 7px; font-size: 10.5px; line-height: 14px; border-radius: 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.linkedinFitTable .noMessage { font-size: 10.5px; line-height: 22px; white-space: nowrap; }
+.linkedinFitTable .pill { display: block; max-width: 100%; padding: 3px 8px; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.linkedinLeadsPanel .linkedinFitTable .relevanceCell { width: 100%; max-width: 110px; }
+.linkedinLeadsPanel .linkedinFitTable .relevanceBtn { padding: 5px 6px; gap: 3px; font-size: 9.5px; }
+.linkedinFitTable .relevanceBtn svg { flex: none; width: 11px; }
+.linkedinFitTable .commenters { line-height: 15px; }

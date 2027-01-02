@@ -20,9 +20,12 @@ from .dedupe import add_commenter, dedupe_campaign, find_post_lead, lead_post_ke
 from .contact_lookup import fill_and_save_missing_contacts
 from .enrichment import enrich_authors
 from .normalize import empty_enrichment, normalize_batch_record, normalize_comment_record
-from .email_outreach import EMAIL_FIELDS, start_email_outreach
-from .industry import classify_campaign_leads
-from .outreach import FORM_FILL_FIELDS, skip_remaining_form_fills, start_form_filling
+from .email_outreach import (
+    EMAIL_FIELDS, _email_enabled, _ensure_outreach_target, maybe_queue_email_outreach, start_email_outreach,
+)
+from .industry import classify_campaign_leads, classify_linkedin_lead
+from .noise import PENDING as NOISE_PENDING, RELEASED as NOISE_RELEASED, filter_campaign_noise
+from .outreach import FORM_FILL_FIELDS, queue_released_lead_form, skip_remaining_form_fills, start_form_filling
 from .scheduler import DAILY
 from .urls import profile_slug
 
@@ -91,6 +94,8 @@ def _save_lead(campaign: dict, record: dict) -> bool:
     doc["_id"] = str(uuid.uuid4())
     doc["created_at"] = now
     primary = find_post_lead(campaign["_id"], doc["post_key"])
+    if not primary:
+        doc["noise_status"] = NOISE_PENDING
     if primary:
         doc["duplicate_of"] = primary["_id"]
         doc["enrichment"] = empty_enrichment()
@@ -189,6 +194,7 @@ def process_linkedin_campaign(campaign_id: str):
             "LinkedIn campaign %s normalized %d comments (%d actor rows, %d skipped)",
             campaign_id, saved, len(items), skipped,
         )
+        filter_campaign_noise(campaign_id)
         _refresh_stats(campaign_id)
 
         campaign = _campaign(campaign_id) or campaign
@@ -295,6 +301,41 @@ def _enrich_daily_leads(campaign_id: str):
         )
 
 
+def process_released_lead(lead_id: str):
+    """Run the steps a lead skipped while it was in noise."""
+    lead = linkedin_leads.find_one({"_id": lead_id, "noise_status": NOISE_RELEASED})
+    campaign = _campaign(lead["campaign_id"]) if lead else None
+    if not campaign:
+        return
+    campaign_id = str(campaign["_id"])
+    if campaign.get("enrich_contacts") and (lead.get("enrichment") or {}).get("status") != "enriched":
+        enrich_authors([lead])
+        linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": {
+            "lead": lead.get("lead"), "enrichment": lead.get("enrichment"), "updated_at": _now(),
+        }})
+    fill_and_save_missing_contacts([lead])
+    _refresh_stats(campaign_id)
+    lead = linkedin_leads.find_one({"_id": lead_id}) or lead
+    campaign = _campaign(campaign_id) or campaign
+
+    forms = bool(campaign.get("form_fill_enabled") and campaign.get("authorized_outreach"))
+    stopped = campaign.get("status") == "cancelled" or campaign.get("cancel_requested")
+    paused = campaign.get("schedule") == DAILY and not campaign.get("schedule_enabled")
+    if stopped or paused:
+        classify_linkedin_lead(lead)
+        return
+    if forms:
+        # Form filling finds the company website and then categorizes the lead.
+        if not queue_released_lead_form(lead, campaign_id):
+            classify_linkedin_lead(lead)
+        return
+    if _email_enabled(campaign):
+        lead = _ensure_outreach_target(lead_id, lead)
+        fill_and_save_missing_contacts([lead])
+    classify_linkedin_lead(linkedin_leads.find_one({"_id": lead_id}) or lead)
+    maybe_queue_email_outreach(lead_id, campaign_id)
+
+
 def _process_daily_campaign(campaign: dict):
     campaign_id = campaign["_id"]
     if campaign.get("status") not in ACTIVE_STATUSES or campaign.get("cancel_requested"):
@@ -362,7 +403,8 @@ def _process_daily_campaign(campaign: dict):
                 _set_campaign(campaign_id, target_profile_name=campaign["target_profile_name"])
 
         logger.info("Daily LinkedIn campaign %s added %d comments from %d actor rows", campaign_id, added, len(items))
-        _set_campaign(campaign_id, last_run_added=added)
+        noisy = filter_campaign_noise(campaign_id)
+        _set_campaign(campaign_id, last_run_added=max(0, added - noisy))
         _refresh_stats(campaign_id)
 
         if campaign.get("enrich_contacts"):

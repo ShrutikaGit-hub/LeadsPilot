@@ -21,7 +21,7 @@ from .config import (
 from .linkedin.email_outreach import process_linkedin_lead_email
 from .linkedin.outreach import process_linkedin_lead_form
 from .linkedin.scheduler import start_scheduler, stop_scheduler
-from .linkedin.service import process_linkedin_campaign
+from .linkedin.service import process_linkedin_campaign, process_released_lead
 from .db import campaigns, leads
 from .services import (
     process_campaign,
@@ -94,6 +94,15 @@ def run_campaign_task(campaign_id, query, city, provider, limit, auto_submit,
 )
 def run_linkedin_campaign_task(campaign_id):
     process_linkedin_campaign(campaign_id)
+
+
+@celery_app.task(
+    name="app.tasks.process_released_lead_task",
+    soft_time_limit=LINKEDIN_TASK_TIME_LIMIT_SECONDS,
+    time_limit=LINKEDIN_TASK_TIME_LIMIT_SECONDS + 300,
+)
+def process_released_lead_task(lead_id):
+    process_released_lead(lead_id)
 
 
 @celery_app.task(

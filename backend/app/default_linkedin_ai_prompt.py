@@ -233,9 +233,7 @@ Include naturally where appropriate, without unnecessarily repeating the company
  
 Signature:
 Best regards,
-[Sender Name]
-SocialChamps Media Pvt. Ltd.
-Use the actual configured sender name. Never invent the sender's identity.
+End the email with "Best regards," only. Do not add the sender's name, company name, title, phone number, email address or website after it. The email signature is added automatically.
  
 STEP 10: FINAL VALIDATION
 Before generating the email, verify:
@@ -280,6 +278,7 @@ _OLD_FORM_PROMPT_HASHES = {
 }
 _OLD_EMAIL_PROMPT_HASHES = {
     "00a5b1a79505783e7fc21f09e4bcb96073112a0e8d9cb8b6978e7ad6f535cd62",
+    "5141cf97caa39f410b4d642a11eab4ab13bb7be9186c05593f2a8f862aceb599",
 }
 
 

@@ -130,9 +130,26 @@ LINKEDIN_DEFAULT_MAX_COMMENTS = max(1, int(os.getenv("LINKEDIN_DEFAULT_MAX_COMME
 LINKEDIN_TASK_TIME_LIMIT_SECONDS = int(os.getenv("LINKEDIN_TASK_TIME_LIMIT_SECONDS", "3600"))
 LINKEDIN_MAX_PROFILES = min(500, max(1, int(os.getenv("LINKEDIN_MAX_PROFILES", "100"))))
 LINKEDIN_DAILY_RUN_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_DAILY_RUN_HOUR", "17"))))
+# Follow-up emails are sent at this local hour, after the campaign's day delays.
+LINKEDIN_FOLLOW_UP_HOUR = min(23, max(0, int(os.getenv("LINKEDIN_FOLLOW_UP_HOUR", "15"))))
 LINKEDIN_SCHEDULE_TIMEZONE = _env_str("LINKEDIN_SCHEDULE_TIMEZONE", "Asia/Kolkata")
+# Inbox used to detect bounced outreach. Defaults to the SMTP account. Leave IMAP_HOST blank to skip.
+IMAP_HOST = _env_str("IMAP_HOST", "imap.gmail.com" if "gmail" in SMTP_HOST.lower() else "")
+IMAP_PORT = int(os.getenv("IMAP_PORT", "993"))
+IMAP_USERNAME = _env_str("IMAP_USERNAME") or SMTP_USERNAME
+IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "") or SMTP_PASSWORD
+IMAP_FOLDER = _env_str("IMAP_FOLDER", "INBOX") or "INBOX"
 # Public SocialChamps company profile link included in outreach emails. Leave blank to omit it.
 COMPANY_PROFILE_URL = _env_str("COMPANY_PROFILE_URL")
 # Public HTTPS origin of this backend, used in email open and click tracking links.
 # Example: https://leadpilot.example.com  Recipients must be able to reach this URL.
 PUBLIC_BASE_URL = _env_str("PUBLIC_BASE_URL").rstrip("/")
+# Opens this soon after sending usually come from mail scanners, so they are not counted.
+EMAIL_OPEN_MIN_DELAY_SECONDS = max(0, int(os.getenv("EMAIL_OPEN_MIN_DELAY_SECONDS", "60")))
+# Repeated loads of the same email within this window count as one open.
+EMAIL_OPEN_REPEAT_SECONDS = max(0, int(os.getenv("EMAIL_OPEN_REPEAT_SECONDS", "300")))
+# Replace the sender's Sent copy with one without tracking, so reading it adds no opens.
+# This permanently deletes the original Sent copy after backing it up.
+EMAIL_CLEAN_SENT_COPY = _env_str("EMAIL_CLEAN_SENT_COPY", "true").lower() == "true"
+# Comma-separated office IP addresses whose opens are ignored. Gmail hides the viewer's IP.
+EMAIL_TRACKING_IGNORED_IPS = {x.strip() for x in _env_str("EMAIL_TRACKING_IGNORED_IPS").split(",") if x.strip()}

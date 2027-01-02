@@ -146,7 +146,51 @@ def test_tracking_report_summarizes_campaign():
     assert tracking_report([])["summary"]["open_rate"] == 0.0
 
 
+def test_false_opens_are_filtered(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.email_tracking import clean_tracking, tracking_report
+    from app.linkedin.report import build_report
+
+    token = "tracktokenvalue123456"
+    now = datetime.now(timezone.utc)
+    fresh = _lead(token)
+    fresh["email_history"][0]["sent_at"] = now - timedelta(seconds=5)
+    store = FakeLeads([fresh])
+    monkeypatch.setattr("app.email_tracking.linkedin_leads", store)
+    assert record_open(token) is False
+    assert store.docs["lead-1"]["email_history"][0]["filtered_open_count"] == 1
+    store.docs["lead-1"]["email_history"][0]["sent_at"] = now - timedelta(hours=1)
+    assert record_open(token, "python-requests/2.0") is False
+    gmail = "Mozilla/5.0 (Windows NT 5.1; rv:11.0) Gecko Firefox/11.0 (via ggpht.com GoogleImageProxy)"
+    assert record_open(token, gmail) is True
+    assert record_open(token, gmail) is False
+    assert store.docs["lead-1"]["email_open_count"] == 1
+    store.docs["lead-1"]["email_status"] = "bounced"
+    assert record_open(token, gmail) is False
+    assert record_click(token) == DRIVE_URL
+    assert not store.docs["lead-1"].get("email_profile_click_count")
+
+    sent = datetime(2027, 1, 1, 10)
+    early, late = sent + timedelta(seconds=3), sent + timedelta(hours=2)
+
+    def lead(key, first, last, count, **extra):
+        return {"_id": key, "campaign_id": "c1", "email_step": 1, "email_status": "sent", "created_at": sent,
+                "email_sent_at": sent, "email_opened_at": first, "email_last_opened_at": last, "email_open_count": count,
+                "email_history": [{"step": 1, "track_token": key, "sent_at": sent, "opened_at": first,
+                                   "last_opened_at": last, "open_count": count}], **extra}
+
+    leads = [lead("a", early, early, 2), lead("b", early, late, 3), lead("c", late, late, 5, email_status="bounced", email_bounce_reason="Address not found")]
+    assert clean_tracking(leads[1])["email_open_count"] == 2
+    summary = tracking_report(leads)["summary"]
+    assert (summary["opened"], summary["not_opened"], summary["bounced"], summary["total_opens"]) == (1, 1, 1, 2)
+    assert summary["open_rate"] == 50.0 and summary["filtered_opens"] == 8
+    report = build_report(leads + [{"_id": "d", "campaign_id": "c1", "form_submit_status": "confirmed"}], {"c1": "One"})
+    assert (report["leads"], report["reached"], report["bounced"]) == (4, 3, 1)
+    assert report["by_campaign"][0]["name"] == "One" and report["trend"][0]["emails"] == 3
+
+
 if __name__ == "__main__":
+    test_false_opens_are_filtered(Dummy())
     test_tracking_report_summarizes_campaign()
     dummy = Dummy()
     test_tracking_urls_need_public_base(dummy)

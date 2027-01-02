@@ -1,3 +1,5 @@
+import type { LeadReport } from '../components/ReportChart'
+
 const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
 
@@ -108,6 +110,10 @@ export type LinkedInLead = {
   submit_page_message?: string | null
   form_qualification_detail?: string | null
   generated_message?: string | null
+  form_tracking?: boolean
+  form_clicked_at?: string | null
+  form_last_clicked_at?: string | null
+  form_click_count?: number | null
   ai_message_status?: string | null
   ai_message_error?: string | null
   lead?: { name?: string | null; linkedin_url?: string | null; headline?: string | null; job_title?: string | null; company?: string | null }
@@ -127,9 +133,11 @@ export type LinkedInLead = {
   industry_category?: string | null
   industry_status?: string | null
   industry_reason?: string | null
+  noise_keywords?: string[]
+  release_outreach?: string
 }
 
-export type TrackingStatus = 'not_opened' | 'opened' | 'clicked'
+export type TrackingStatus = 'not_opened' | 'opened' | 'clicked' | 'bounced'
 
 type TrackingActivity = {
   subject: string
@@ -149,13 +157,39 @@ export type TrackedLead = TrackingActivity & {
   email: string
   status: TrackingStatus
   last_activity_at: string | null
+  bounce_reason?: string
+  campaign_id?: string
+  campaign_name?: string
   emails: (TrackingActivity & { step: number })[]
+}
+
+export type TrackedForm = {
+  id: string
+  name: string
+  company: string
+  website: string
+  campaign_id: string
+  campaign_name?: string
+  sent_at: string | null
+  clicked_at: string | null
+  last_clicked_at: string | null
+  click_count: number
+}
+
+export type FormTrackingReport = {
+  summary: { tracked_leads: number; clicked: number; not_clicked: number; click_rate: number; total_clicks: number; filtered_clicks: number }
+  items: TrackedForm[]
 }
 
 export type TrackingReport = {
   enabled: boolean
+  forms?: FormTrackingReport
+  min_open_delay_seconds?: number
   summary: {
     tracked_leads: number
+    delivered_leads: number
+    bounced: number
+    filtered_opens: number
     tracked_emails: number
     untracked_leads: number
     opened: number
@@ -168,6 +202,46 @@ export type TrackingReport = {
   }
   steps: { step: number; sent: number; opened: number; clicked: number; open_rate: number; click_rate: number }[]
   items: TrackedLead[]
+}
+
+export type ReportGroup = {
+  id?: string
+  name: string
+  leads: number
+  forms: number
+  emailed: number
+  bounced: number
+  tracked: number
+  opened: number
+  clicked: number
+  open_rate: number
+}
+
+export type LinkedInReport = {
+  campaigns: number
+  leads: number
+  reached: number
+  reach_rate: number
+  forms_filled: number
+  form_rate: number
+  emails_sent: number
+  total_emails: number
+  bounced: number
+  bounce_rate: number
+  sequences_active: number
+  funnel: { label: string; count: number }[]
+  form_chart: LeadReport
+  email_chart: LeadReport
+  engagement_chart: LeadReport
+  form_engagement_chart?: LeadReport
+  relevance_chart: LeadReport
+  bounce_chart: LeadReport
+  source_chart: LeadReport
+  trend: { date: string; leads: number; emails: number; opens: number }[]
+  by_campaign: ReportGroup[]
+  by_category: ReportGroup[]
+  by_profile: ReportGroup[]
+  tracking: TrackingReport
 }
 
 export type LinkedInStats = {
@@ -190,6 +264,7 @@ export type LinkedInConfig = {
   supports_daily_schedule?: boolean
   max_profiles?: number
   daily_run_hour?: number
+  follow_up_hour?: number
   gemini_configured?: boolean
   smtp_configured?: boolean
   email_follow_up_days?: number[]
@@ -336,6 +411,7 @@ export function emailStatusLabel(status?: string | null, step?: number | null, m
   if (value === 'no_email') return 'No email'
   if (value === 'skipped') return 'Skipped'
   if (value === 'stopped') return 'Stopped'
+  if (value === 'bounced') return 'Bounced'
   if (value === 'not_requested') return 'Not requested'
   return value.split('_').join(' ')
 }
@@ -343,7 +419,7 @@ export function emailStatusLabel(status?: string | null, step?: number | null, m
 export function emailStatusPillClass(status?: string | null) {
   const value = status || 'not_requested'
   if (value === 'sent') return 'completed'
-  if (value === 'failed') return 'failed'
+  if (value === 'failed' || value === 'bounced') return 'failed'
   if (value === 'queued' || value === 'sending') return 'queued'
   return 'queued'
 }
@@ -457,8 +533,12 @@ export const linkedinService = {
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/cancel`, { method: 'POST' }),
   results: (token: string, id: string, params: URLSearchParams) =>
     request<LinkedInLeadPage>(token, `/linkedin/campaigns/${id}/results?${params}`),
-  tracking: (token: string, id: string) =>
-    request<TrackingReport>(token, `/linkedin/campaigns/${id}/tracking`),
+  tracking: (token: string, id = '') =>
+    request<TrackingReport>(token, id ? `/linkedin/campaigns/${id}/tracking` : '/linkedin/tracking'),
+  noise: (token: string, params: URLSearchParams) => request<LinkedInLeadPage>(token, `/linkedin/noise?${params}`),
+  releaseLead: (token: string, leadId: string) =>
+    request<{ id: string; message: string }>(token, `/linkedin/leads/${leadId}/release`, { method: 'POST' }),
+  report: (token: string, params: URLSearchParams) => request<LinkedInReport>(token, `/linkedin/report?${params}`),
   leads: (token: string, params: URLSearchParams) =>
     request<LinkedInLeadPage>(token, `/linkedin/leads?${params}`),
   lead: (token: string, id: string) => request<LinkedInLead>(token, `/linkedin/leads/${id}`),

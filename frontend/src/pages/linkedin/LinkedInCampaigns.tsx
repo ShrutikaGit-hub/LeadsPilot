@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Activity, Download, Pause, Pencil, Play, RefreshCw, Search, Trash2, Users } from 'lucide-react'
+import NoiseLeads from '../../components/linkedin/NoiseLeads'
+import { Activity, Download, FilterX, Pause, Pencil, Play, RefreshCw, Search, Trash2, Users } from 'lucide-react'
 import EmailTracking from '../../components/linkedin/EmailTracking'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
@@ -26,6 +27,7 @@ const EMAIL_STATUS_OPTIONS = [
   { value: 'no_email', label: 'No email' },
   { value: 'skipped', label: 'Skipped' },
   { value: 'stopped', label: 'Stopped' },
+  { value: 'bounced', label: 'Bounced' },
   { value: 'not_requested', label: 'Not requested' },
 ]
 
@@ -96,7 +98,7 @@ export default function LinkedInCampaigns({
   onEditCampaign: (campaign: LinkedInCampaign) => void
   onDelete: (campaign: LinkedInCampaign) => void
 }) {
-  const [view, setView] = useState<'leads' | 'tracking'>('leads')
+  const [view, setView] = useState<'leads' | 'tracking' | 'noise'>('leads')
   const filtersActive = Boolean(search || formStatus || emailStatus || relevance || industry || profiles.length)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <div className="campaignWorkspace linkedinCampaignWorkspace">
@@ -145,8 +147,10 @@ export default function LinkedInCampaigns({
       {selectedCampaign && <div className="adminTabs campaignViewTabs">
         <button type="button" className={`secondary ${view === 'leads' ? 'activeTab' : ''}`} aria-pressed={view === 'leads'} onClick={() => setView('leads')}><Users size={15} /> Leads</button>
         <button type="button" className={`secondary ${view === 'tracking' ? 'activeTab' : ''}`} aria-pressed={view === 'tracking'} onClick={() => setView('tracking')}><Activity size={15} /> Tracking</button>
+        <button type="button" className={`secondary ${view === 'noise' ? 'activeTab' : ''}`} aria-pressed={view === 'noise'} onClick={() => setView('noise')}><FilterX size={15} /> Noise</button>
       </div>}
-      {selectedCampaign && view === 'tracking' ? <EmailTracking key={selectedCampaign.id} token={token} campaignId={selectedCampaign.id} /> : <>
+      {selectedCampaign && view === 'noise' ? <NoiseLeads key={selectedCampaign.id} token={token} campaignId={selectedCampaign.id} onReleased={onRefresh} />
+        : selectedCampaign && view === 'tracking' ? <EmailTracking key={selectedCampaign.id} token={token} campaignId={selectedCampaign.id} /> : <>
       {selectedCampaign && <div className="filterRow linkedinFilterRow">
         <label className="inlineField searchField"><Search size={14} />
           <input type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search name or post content" aria-label="Lead search" />

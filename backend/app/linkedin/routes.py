@@ -19,13 +19,15 @@ from ..config import (
     GEMINI_API_KEY,
     LINKEDIN_APIFY_ACTOR_ID,
     LINKEDIN_DAILY_RUN_HOUR,
+    LINKEDIN_FOLLOW_UP_HOUR,
     LINKEDIN_DEFAULT_MAX_COMMENTS,
     LINKEDIN_MAX_COMMENTS,
     LINKEDIN_MAX_PROFILES,
 )
 from ..default_linkedin_ai_prompt import DEFAULT_EMAIL_AI_PROMPT, DEFAULT_LINKEDIN_AI_PROMPT, email_prompt, form_prompt
 from ..db import linkedin_campaigns, linkedin_leads
-from ..email_tracking import tracking_report
+from ..email_tracking import clean_tracking, is_bounced, tracking_report
+from . import form_tracking
 from ..mailer import smtp_configured
 from ..providers.linkedin_actors import (
     ALL_COMMENTS,
@@ -36,7 +38,9 @@ from ..providers.linkedin_actors import (
     supports_date_range,
 )
 from ..providers.linkedin_apify import abort_run
-from .dedupe import visible
+from . import noise
+from .dedupe import NOISE_ONLY, refresh_campaign_stats, visible
+from .report import build_report
 from .normalize import clean_phone
 from .email_outreach import FOLLOW_UP_INTERVAL_DAYS, parse_follow_up_days, start_email_outreach, stop_email_sequences
 from .industry import category_by_id, category_options
@@ -307,6 +311,7 @@ def _lead_query(
             query["email_status"] = {"$in": ["queued", "sending"]}
         elif email_status == "opened":
             query["email_opened_at"] = {"$exists": True, "$nin": [None, ""]}
+            query["email_status"] = {"$ne": "bounced"}
         elif email_status == "not_opened":
             query["email_status"] = "sent"
             query["email_track_token"] = {"$exists": True, "$nin": [None, ""]}
@@ -318,6 +323,7 @@ def _lead_query(
             }]
         elif email_status == "profile_clicked":
             query["email_profile_clicked_at"] = {"$exists": True, "$nin": [None, ""]}
+            query["email_status"] = {"$ne": "bounced"}
         else:
             query["email_status"] = email_status
     created = {}
@@ -352,7 +358,7 @@ def _sort_spec(sort: str, order: str):
 
 
 def _flatten_lead(doc, campaign_map=None):
-    row = serialize(doc)
+    row = serialize(clean_tracking(doc))
     campaign = (campaign_map or {}).get(str(doc.get("campaign_id")), {})
     lead = row.get("lead") or {}
     comment = row.get("comment") or {}
@@ -397,7 +403,7 @@ def _flatten_lead(doc, campaign_map=None):
             tracked = True
         history.append({k: v for k, v in item.items() if k != "track_token"})
     row["email_history"] = history
-    row["email_tracking"] = tracked
+    row["email_tracking"] = tracked and not is_bounced(doc)
     row["email_opened_at"] = row.get("email_opened_at") or None
     row["email_open_count"] = int(row.get("email_open_count") or 0)
     row["email_last_opened_at"] = row.get("email_last_opened_at") or None
@@ -405,6 +411,11 @@ def _flatten_lead(doc, campaign_map=None):
     row["email_profile_click_count"] = int(row.get("email_profile_click_count") or 0)
     row["email_last_profile_clicked_at"] = row.get("email_last_profile_clicked_at") or None
     row.pop("email_track_token", None)
+    row["form_tracking"] = form_tracking.is_tracked(doc)
+    row["form_clicked_at"] = row.get("form_clicked_at") or None
+    row["form_last_clicked_at"] = row.get("form_last_clicked_at") or None
+    row["form_click_count"] = int(row.get("form_click_count") or 0)
+    row.pop("form_track_token", None)
     row["relevance"] = row.get("relevance") or ""
     return row
 
@@ -421,7 +432,7 @@ def _workbook(rows, filename):
         "Outreach Company", "Form Fill Status", "Page Message", "Form Fill Detail", "AI Message",
         "Email To", "Email Status", "Email Step", "Next Email", "Email Error", "Email Subject", "Email Message",
         "Email Opened", "Opened At", "Open Count", "Profile Link Clicked", "Profile Link Clicked At",
-        "Relevance",
+        "Relevance", "Form Link Clicks", "Form Link Clicked At",
     ]
     sheet.append(headers)
     for cell in sheet[1]:
@@ -466,8 +477,10 @@ def _workbook(rows, filename):
             "Yes" if lead.get("email_profile_clicked_at") else ("No" if lead.get("email_tracking") else ""),
             str(lead.get("email_profile_clicked_at") or "")[:19],
             {"relevant": "Relevant", "not_relevant": "Not relevant"}.get(lead.get("relevance"), ""),
+            lead.get("form_click_count") or 0 if lead.get("form_tracking") else "",
+            str(lead.get("form_clicked_at") or "")[:19],
         ])
-    widths = [24, 24, 38, 14, 24, 38, 28, 24, 32, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 14, 22, 12, 18, 22, 16]
+    widths = [24, 24, 38, 14, 24, 38, 28, 24, 32, 55, 42, 28, 32, 20, 36, 18, 24, 18, 40, 40, 55, 28, 16, 12, 22, 40, 40, 55, 14, 22, 12, 18, 22, 16, 18, 22]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
@@ -495,6 +508,7 @@ def linkedin_config(user=Depends(get_current_user)):
         "supports_daily_schedule": supports_daily_schedule(LINKEDIN_APIFY_ACTOR_ID),
         "max_profiles": LINKEDIN_MAX_PROFILES,
         "daily_run_hour": LINKEDIN_DAILY_RUN_HOUR,
+        "follow_up_hour": LINKEDIN_FOLLOW_UP_HOUR,
         "gemini_configured": bool(GEMINI_API_KEY),
         "smtp_configured": smtp_configured(),
         "email_follow_up_days": list(FOLLOW_UP_INTERVAL_DAYS),
@@ -922,14 +936,56 @@ TRACKING_PROJECTION = {field: 1 for field in (
     "lead.name", "lead.company", "post.author_name", "outreach_company", "email_to", "email_subject",
     "email_sent_at", "email_history", "email_track_token", "email_opened_at", "email_last_opened_at",
     "email_open_count", "email_profile_clicked_at", "email_last_profile_clicked_at", "email_profile_click_count",
+    "email_status", "email_bounce_reason", "campaign_id",
 )}
+
+
+def _with_campaign_names(report: dict) -> dict:
+    campaigns = {str(item["_id"]): item.get("name") or "" for item in linkedin_campaigns.find({}, {"name": 1})}
+    for item in report.get("items") or []:
+        item["campaign_name"] = campaigns.get(str(item.get("campaign_id") or ""), "")
+    return report
+
+
+def _combined_tracking(query: dict, with_names: bool) -> dict:
+    named = _with_campaign_names if with_names else (lambda report: report)
+    report = named(tracking_report(linkedin_leads.find({**query, "email_step": {"$gte": 1}}, TRACKING_PROJECTION)))
+    forms = linkedin_leads.find({**query, "form_track_token": {"$exists": True}}, form_tracking.REPORT_PROJECTION)
+    report["forms"] = named(form_tracking.form_tracking_report(forms))
+    return serialize_nested(report)
+
+
+@router.get("/tracking")
+def linkedin_tracking(campaign_id: Optional[str] = None, user=Depends(get_current_user)):
+    query = _lead_query(campaign_id) if campaign_id else visible()
+    return _combined_tracking(query, True)
+
+
+REPORT_PROJECTION = {**TRACKING_PROJECTION, **{field: 1 for field in (
+    "form_submit_status", "relevance", "industry_category", "target_profile", "created_at",
+    "email_step", "email_source", "email_sequence_active",
+    "form_track_token", "form_link_tracked", "form_clicked_at",
+)}}
+
+
+@router.get("/report")
+def linkedin_report(
+    campaign_ids: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    user=Depends(get_current_user),
+):
+    query = _lead_query(from_date=from_date, to_date=to_date)
+    wanted = [x.strip() for x in (campaign_ids or "").split(",") if x.strip()]
+    if wanted:
+        query["campaign_id"] = {"$in": [c for x in wanted for c in _id_candidates(x)]}
+    names = {str(item["_id"]): item.get("name") or "" for item in linkedin_campaigns.find({}, {"name": 1})}
+    return serialize_nested(build_report(linkedin_leads.find(query, REPORT_PROJECTION), names))
 
 
 @router.get("/campaigns/{campaign_id}/tracking")
 def campaign_tracking(campaign_id: str, user=Depends(get_current_user)):
-    query = _lead_query(campaign_id)
-    query["email_step"] = {"$gte": 1}
-    return serialize_nested(tracking_report(linkedin_leads.find(query, TRACKING_PROJECTION)))
+    return _combined_tracking(_lead_query(campaign_id), False)
 
 
 @router.get("/campaigns/{campaign_id}/export")
@@ -1001,6 +1057,58 @@ def export_leads(
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
     rows = [_flatten_lead(x, campaign_map) for x in linkedin_leads.find(query).sort("created_at", -1)]
     return _workbook(rows, "leadpilot-linkedin-leads.xlsx")
+
+
+@router.get("/noise")
+def list_noise(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    campaign_id: Optional[str] = None,
+    q: Optional[str] = None,
+    user=Depends(get_current_user),
+):
+    query = {**_lead_query(campaign_id, q), **NOISE_ONLY}
+    campaign_map = {str(c["_id"]): c for c in linkedin_campaigns.find({}, {
+        "name": 1, "schedule": 1, "schedule_enabled": 1, "status": 1, "cancel_requested": 1,
+        "form_fill_enabled": 1, "authorized_outreach": 1,
+        "email_fallback_enabled": 1, "authorized_email_outreach": 1,
+    })}
+    rows = []
+    for doc in linkedin_leads.find(query).sort(_sort_spec("created_at", "desc")).skip((page - 1) * page_size).limit(page_size):
+        row = _flatten_lead(doc, campaign_map)
+        row["release_outreach"] = _release_outreach(campaign_map.get(str(doc.get("campaign_id")), {}))
+        rows.append(row)
+    return {"items": rows, "total": linkedin_leads.count_documents(query), "page": page, "page_size": page_size}
+
+
+def _release_outreach(campaign: dict) -> str:
+    """Describe the outreach that follows when a noise lead is released."""
+    if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
+        return ""
+    if campaign.get("schedule") == DAILY and not campaign.get("schedule_enabled"):
+        return ""
+    steps = []
+    if campaign.get("form_fill_enabled") and campaign.get("authorized_outreach"):
+        steps.append("fill its contact form")
+    if campaign.get("email_fallback_enabled") and campaign.get("authorized_email_outreach"):
+        steps.append("send outreach emails")
+    return " and ".join(steps)
+
+
+@router.post("/leads/{lead_id}/release")
+def release_noise_lead(lead_id: str, user=Depends(get_current_user)):
+    from ..tasks import process_released_lead_task
+
+    lead = _require_lead(lead_id)
+    if not noise.release_lead(lead["_id"]):
+        raise HTTPException(409, "This lead is no longer in noise.")
+    try:
+        process_released_lead_task.apply_async(args=[str(lead["_id"])], queue="discovery")
+    except Exception:
+        noise.restore_lead(lead["_id"])
+        raise HTTPException(503, "Could not queue this lead. Make sure Redis is running and the Celery worker is started.")
+    refresh_campaign_stats(lead.get("campaign_id"))
+    return {"id": str(lead["_id"]), "message": "Lead marked relevant and queued for processing."}
 
 
 @router.get("/leads/{lead_id}")

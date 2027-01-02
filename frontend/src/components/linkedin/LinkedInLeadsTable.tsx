@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ExternalLink, Globe2, Mail, Phone, UserRound, X } from 'lucide-react'
 import { emailEngagementLabel, emailSourceLabel, emailStatusLabel, emailStatusPillClass, formFillPillClass, formFillStatusLabel, industryCategoryLabel, profileSlug, type LeadRelevance, type LinkedInLead } from '../../services/linkedinService'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from '../LeadCells'
+
+// Line limits keep every collapsed row at about the same height.
+const TEXT_LINES = 6
+const STATUS_LINES = 3
+// Below this table width the form fill status and detail share one column.
+const SPLIT_FORM_MIN_WIDTH = 1150
 
 function parseApiDate(value: string) {
   const text = value.trim()
@@ -48,21 +54,30 @@ function EmailCell({ lead, onView }: { lead: LinkedInLead; onView: () => void })
     lead.email_sequence_active && lead.next_email_at ? `Next ${formatDateTime(lead.next_email_at)}` : '',
   ].filter(Boolean)
   const canView = Boolean(emailBody(lead) || lead.email_to || lead.email_history?.length)
+  const label = emailStatusLabel(status, lead.email_step)
   return <div className="mergedStatusCell">
-    <span className={`pill ${emailStatusPillClass(status)}`}>{emailStatusLabel(status, lead.email_step)}</span>
-    {parts.length > 0 && <ExpandableText content={parts.join('\n')} lines={4} className="compactCell" />}
     {canView && <button type="button" className="aiMessageBtn" onClick={onView}>View email</button>}
+    <span className={`pill ${emailStatusPillClass(status)}`} title={label}>{label}</span>
+    {parts.length > 0 && <ExpandableText content={parts.join('\n')} lines={canView ? STATUS_LINES : STATUS_LINES + 2} className="compactCell" />}
   </div>
 }
 
-function FormFillCell({ lead, onView }: { lead: LinkedInLead; onView: () => void }) {
+function formClickLabel(lead: LinkedInLead) {
+  if (!lead.form_tracking) return ''
+  return lead.form_clicked_at ? `Profile clicked (${Math.max(lead.form_click_count || 0, 1)})` : 'Profile not clicked'
+}
+
+function FormFillCell({ lead, onView, merged }: { lead: LinkedInLead; onView: () => void; merged: boolean }) {
   const status = lead.form_submit_status || 'not_requested'
   const message = aiMessageText(lead)
+  const label = formFillStatusLabel(status)
+  const detail = [formClickLabel(lead), merged ? formFillDetail(lead) : ''].filter(Boolean).join('\n')
   return <div className="mergedStatusCell">
-    <span className={`pill ${formFillPillClass(status)}`}>{formFillStatusLabel(status)}</span>
     {message
       ? <button type="button" className="aiMessageBtn" onClick={onView}>View message</button>
-      : <span className="faint">No AI message</span>}
+      : <span className="faint noMessage">No AI message</span>}
+    <span className={`pill ${formFillPillClass(status)}`} title={label}>{label}</span>
+    {detail && <ExpandableText content={detail} lines={STATUS_LINES} className="compactCell" />}
   </div>
 }
 
@@ -80,26 +95,24 @@ function Commenters({ lead }: { lead: LinkedInLead }) {
   const [expanded, setExpanded] = useState(false)
   const people = [lead.target_profile || {}, ...(lead.also_commented || [])].filter(p => p.url || p.name)
   if (!people.length) return <>—</>
-  const shown = expanded ? people : people.slice(0, 4)
+  const shown = expanded ? people : people.slice(0, 3)
   return <div className="commenters">
     {shown.map((p, i) => p.url
       ? <a key={p.url} href={p.url} target="_blank" rel="noreferrer">{p.name || profileSlug(p.url)}</a>
       : <span key={i}>{p.name}</span>)}
-    {people.length > 4 && <button type="button" className="readMoreBtn" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}>
+    {people.length > 3 && <button type="button" className="readMoreBtn" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}>
       {expanded ? 'Read less' : 'Read more'}
     </button>}
   </div>
 }
 
-function FormFillDetail({ lead }: { lead: LinkedInLead }) {
+function formFillDetail(lead: LinkedInLead) {
   const pageMessage = lead.submit_page_message?.trim() || ''
   const submissionDetail = (lead.form_submit_message || lead.form_qualification_detail || '').trim()
-  if (!pageMessage && !submissionDetail) return <>—</>
-  const content = [
-    pageMessage ? `Page message:\n${pageMessage}` : '',
-    submissionDetail ? `Submission detail:\n${submissionDetail}` : '',
-  ].filter(Boolean).join('\n\n')
-  return <ExpandableText content={content} lines={4} className="compactCell" />
+  return [
+    pageMessage ? `Page message: ${pageMessage}` : '',
+    submissionDetail ? `Submission detail: ${submissionDetail}` : '',
+  ].filter(Boolean).join('\n')
 }
 
 function AiMessageModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => void }) {
@@ -118,6 +131,11 @@ function AiMessageModal({ lead, onClose }: { lead: LinkedInLead; onClose: () => 
         </div>
         <button type="button" className="close" onClick={onClose}>×</button>
       </div>
+      {lead.form_tracking && <div className="emailPreviewMeta">
+        <p><b>Profile link clicks:</b> {lead.form_clicked_at ? Math.max(lead.form_click_count || 0, 1) : 0}</p>
+        {lead.form_clicked_at && <p><b>First clicked:</b> {formatDateTime(lead.form_clicked_at)}</p>}
+        {lead.form_last_clicked_at && lead.form_last_clicked_at !== lead.form_clicked_at && <p><b>Latest click:</b> {formatDateTime(lead.form_last_clicked_at)}</p>}
+      </div>}
       <p className={`aiMessageBody ${lead.generated_message ? '' : 'faint'}`}>{message || 'No AI message yet.'}</p>
     </div>
   </div>
@@ -172,29 +190,44 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
 }) {
   const [openLead, setOpenLead] = useState<LinkedInLead | null>(null)
   const [openEmail, setOpenEmail] = useState<LinkedInLead | null>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const hasLeads = leads.length > 0
+  useLayoutEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const measure = () => setWidth(el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasLeads])
   if (!leads.length) {
     return <div className="empty compact"><h3>No LinkedIn leads yet</h3><p>When a campaign completes, original post authors will appear here.</p></div>
   }
   const showCommenter = leads.some(lead => lead.daily_campaign)
+  const merged = width < SPLIT_FORM_MIN_WIDTH + (showCampaignMeta ? 80 : 0) + (showCommenter ? 80 : 0)
+  const columns: [string, number][] = [
+    ['DATE', 7],
+    ...(showCampaignMeta ? [['CAMPAIGN', 8] as [string, number]] : []),
+    ...(showCommenter ? [['COMMENTED BY', 8] as [string, number]] : []),
+    ['NAME', 8],
+    ['JOB TITLE', 8.5],
+    ['COMPANY', 8],
+    ['CATEGORY', 9],
+    ['POST CONTENT', 12],
+    ['OTHER INFORMATION', 12.5],
+    ...(merged ? [['FORM FILL', 12.5] as [string, number]] : [['FORM FILL', 10], ['FORM FILL DETAIL', 11]] as [string, number][]),
+    ['EMAIL', 12],
+    ['RELEVANCE', 10.5],
+  ]
+  const total = columns.reduce((sum, [, weight]) => sum + weight, 0)
   return <>
-    <div className="tableWrap">
-      <table className="leadsTable withMeta">
+    <div className="tableWrap" ref={wrapRef}>
+      <table className="leadsTable withMeta linkedinFitTable">
+        <colgroup>{columns.map(([name, weight]) => <col key={name} style={{ width: `${(weight / total) * 100}%` }} />)}</colgroup>
         <thead>
-          <tr>
-            <th>DATE</th>
-            {showCampaignMeta && <th>CAMPAIGN</th>}
-            {showCommenter && <th>COMMENTED BY</th>}
-            <th>NAME</th>
-            <th>JOB TITLE</th>
-            <th>COMPANY</th>
-            <th>CATEGORY</th>
-            <th>POST CONTENT</th>
-            <th>OTHER INFORMATION</th>
-            <th>FORM FILL</th>
-            <th>FORM FILL DETAIL</th>
-            <th>EMAIL</th>
-            <th>RELEVANCE</th>
-          </tr>
+          <tr>{columns.map(([name]) => <th key={name}>{name}</th>)}</tr>
         </thead>
         <tbody>
           {leads.map(lead => {
@@ -212,17 +245,17 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
             if (phone) links.push({ key: 'phone', href: `tel:${phone}`, label: phone, icon: <Phone size={13} /> })
             if (website) links.push({ key: 'website', href: externalHref(website), label: hostLabel(website), title: website, icon: <Globe2 size={13} />, external: true })
             return <tr key={lead.id}>
-              <td><ExpandableText content={formatDate(lead.crawl_date || lead.created_at)} lines={4} className="shortCell" /></td>
-              {showCampaignMeta && <td><ExpandableText content={lead.campaign_name || '—'} lines={4} className="shortCell" /></td>}
+              <td><ExpandableText content={formatDate(lead.crawl_date || lead.created_at)} lines={TEXT_LINES} className="shortCell" /></td>
+              {showCampaignMeta && <td><ExpandableText content={lead.campaign_name || '—'} lines={TEXT_LINES} className="shortCell" /></td>}
               {showCommenter && <td><Commenters lead={lead} /></td>}
-              <td><ExpandableText content={text(lead.name || lead.lead?.name || lead.post?.author_name)} lines={4} className="shortCell" /></td>
-              <td><ExpandableText content={text(lead.job_title || lead.lead?.job_title || lead.enrichment?.job_title)} lines={4} className="shortCell" /></td>
-              <td><ExpandableText content={text(company)} lines={4} className="shortCell" /></td>
-              <td title={lead.industry_reason || undefined}><ExpandableText content={industryCategoryLabel(lead)} lines={4} className="shortCell" /></td>
-              <td><ExpandableText content={postContent} lines={4} /></td>
+              <td><ExpandableText content={text(lead.name || lead.lead?.name || lead.post?.author_name)} lines={TEXT_LINES} className="shortCell" /></td>
+              <td><ExpandableText content={text(lead.job_title || lead.lead?.job_title || lead.enrichment?.job_title)} lines={TEXT_LINES} className="shortCell" /></td>
+              <td><ExpandableText content={text(company)} lines={TEXT_LINES} className="shortCell" /></td>
+              <td title={lead.industry_reason || undefined}><ExpandableText content={industryCategoryLabel(lead)} lines={TEXT_LINES} className="shortCell" /></td>
+              <td><ExpandableText content={postContent} lines={TEXT_LINES} /></td>
               <td><OtherInfo links={links} limit={4} /></td>
-              <td><FormFillCell lead={lead} onView={() => setOpenLead(lead)} /></td>
-              <td><FormFillDetail lead={lead} /></td>
+              <td><FormFillCell lead={lead} merged={merged} onView={() => setOpenLead(lead)} /></td>
+              {!merged && <td><ExpandableText content={formFillDetail(lead)} lines={TEXT_LINES} className="compactCell" /></td>}
               <td><EmailCell lead={lead} onView={() => setOpenEmail(lead)} /></td>
               <td><RelevanceCell lead={lead} onMark={onMark} /></td>
             </tr>

@@ -1,6 +1,7 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type ICountry, type IState } from '@countrystatecity/countries-browser'
 import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, MessageSquare, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users, ChevronDown, Mail, Phone, ExternalLink } from 'lucide-react'
+import ReportChart, { CheckboxMultiSelect, type LeadReport } from './components/ReportChart'
 import LinkedInWorkspace, { type LinkedInTab } from './pages/linkedin/LinkedInWorkspace'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from './components/LeadCells'
 
@@ -86,12 +87,10 @@ type Lead = {
   campaign_created_at?: string
 }
 
-type ReportStatus = { status: string; label: string; count: number }
-type LeadReport = { total: number; statuses: ReportStatus[] }
 type UserTab = 'dashboard' | 'campaigns' | 'leads' | 'report' | 'admin' | LinkedInTab
 
 function isLinkedInTab(tab: UserTab) {
-  return tab === 'linkedin-dashboard' || tab === 'linkedin-campaigns' || tab === 'linkedin-leads' || tab === 'linkedin-campaign'
+  return tab === 'linkedin-dashboard' || tab === 'linkedin-campaigns' || tab === 'linkedin-leads' || tab === 'linkedin-campaign' || tab === 'linkedin-report'
 }
 
 function pageTitle(tab: UserTab, isAdmin: boolean) {
@@ -103,6 +102,7 @@ function pageTitle(tab: UserTab, isAdmin: boolean) {
   if (tab === 'linkedin-dashboard') return 'LinkedIn Dashboard'
   if (tab === 'linkedin-campaigns' || tab === 'linkedin-campaign') return 'All campaigns'
   if (tab === 'linkedin-leads') return 'All leads'
+  if (tab === 'linkedin-report') return 'LinkedIn Report'
   return 'Dashboard'
 }
 
@@ -742,6 +742,7 @@ export default function App() {
         <button className={`nav ${tab === 'linkedin-dashboard' ? 'active' : ''}`} onClick={() => setTab('linkedin-dashboard')}><LayoutDashboard size={17} /> LinkedIn Dashboard</button>
         <button className={`nav ${tab === 'linkedin-campaigns' || tab === 'linkedin-campaign' ? 'active' : ''}`} onClick={() => setTab('linkedin-campaigns')}><MessageSquare size={17} /> LinkedIn Campaigns</button>
         <button className={`nav ${tab === 'linkedin-leads' ? 'active' : ''}`} onClick={() => setTab('linkedin-leads')}><Users size={17} /> LinkedIn Leads</button>
+        <button className={`nav ${tab === 'linkedin-report' ? 'active' : ''}`} onClick={() => setTab('linkedin-report')}><PieChartIcon size={17} /> LinkedIn Report</button>
       </>}
       <div className="sidebarBottom">
         <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}{isAdmin ? ' · Admin' : ''}</b><small>{user.email}</small></div></div>
@@ -1314,53 +1315,6 @@ function StatusSelect({ value, onChange }: { value: string; onChange: (value: st
   </label>
 }
 
-// Dropdown with a checkbox per option (multi-select).
-function CheckboxMultiSelect({ options, selected, onChange, placeholder }: {
-  options: { value: string; label: string }[]
-  selected: string[]
-  onChange: (values: string[]) => void
-  placeholder: string
-}) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [open])
-
-  const summary = selected.length === 0
-    ? placeholder
-    : selected.length === 1
-      ? options.find(o => o.value === selected[0])?.label || '1 selected'
-      : `${selected.length} campaigns selected`
-
-  function toggle(value: string) {
-    onChange(selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value])
-  }
-
-  return <div className="multiSelect" ref={ref}>
-    <button type="button" className="multiBtn" onClick={() => setOpen(o => !o)} aria-expanded={open}>
-      <span>{summary}</span><ChevronDown size={14} />
-    </button>
-    {open && <div className="multiMenu">
-      {options.length === 0 && <small className="sub">No campaigns yet</small>}
-      {options.length > 0 && <label className="multiOption multiAll">
-        <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} />
-        <span>All campaigns</span>
-      </label>}
-      {options.map(o => <label key={o.value} className="multiOption">
-        <input type="checkbox" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
-        <span>{o.label}</span>
-      </label>)}
-    </div>}
-  </div>
-}
-
 // Compact toolbar meant to sit on the same row as a panel heading. `children` render at the end (e.g. Export).
 function AllLeadsFilters({ campaigns, campaignIds, status, fromDate, toDate, onCampaignIds, onStatus, onFromDate, onToDate, children }: {
   campaigns: Campaign[]
@@ -1407,108 +1361,6 @@ function CampaignLeadFilters({ search, status, shown, total, onSearch, onStatus 
     <StatusSelect value={status} onChange={onStatus} />
     <button type="button" className="secondary clearBtn" disabled={!active} title="Clear filters" onClick={() => { onSearch(''); onStatus('') }}>Clear</button>
     <small className="filterCount">{shown} of {total}</small>
-  </div>
-}
-
-const REPORT_COLORS: Record<string, string> = {
-  confirmed: '#16845c',
-  attempted: '#3269a8',
-  failed: '#c15f47',
-  skipped: '#c4922a',
-  needs_review: '#6c7c87',
-  no_form: '#93a29b',
-  no_website: '#b0b8b4',
-  not_requested: '#c5cdc8',
-}
-
-function reportColor(status: string, index: number) {
-  return REPORT_COLORS[status] || ['#7c6bb0', '#3d8b8b', '#b06b7c', '#6b8fb0'][index % 4]
-}
-
-function ReportChart({ report }: { report: LeadReport }) {
-  const [activeLabel, setActiveLabel] = useState<string | null>(null)
-  const slices = report.statuses.filter(item => item.count > 0)
-  if (!report.total || !slices.length) {
-    return <div className="empty compact"><PieChartIcon size={24} /><h3>No report data</h3><p>Leads matching these filters will appear in the chart.</p></div>
-  }
-  return <div className="reportLayout">
-    <PieChart
-      slices={slices.map((item, index) => ({ label: item.label, value: item.count, color: reportColor(item.status, index) }))}
-      total={report.total}
-      activeLabel={activeLabel}
-      onActive={setActiveLabel}
-    />
-    <div className="reportLegend">
-      <div className="reportTotal"><span>Total leads</span><strong>{report.total}</strong></div>
-      {slices.map((item, index) => <div
-        key={item.status}
-        className={`legendRow ${activeLabel === item.label ? 'active' : ''} ${activeLabel && activeLabel !== item.label ? 'dim' : ''}`}
-        onMouseEnter={() => setActiveLabel(item.label)}
-        onMouseLeave={() => setActiveLabel(null)}
-      >
-        <span className="legendSwatch" style={{ background: reportColor(item.status, index) }}></span>
-        <span>{item.label}</span>
-        <b>{item.count}</b>
-        <small>{Math.round((item.count / report.total) * 100)}%</small>
-      </div>)}
-    </div>
-  </div>
-}
-
-type PieSlice = { label: string; value: number; color: string }
-
-function PieChart({ slices, total, activeLabel, onActive }: {
-  slices: PieSlice[]
-  total: number
-  activeLabel: string | null
-  onActive: (label: string | null) => void
-}) {
-  const [tip, setTip] = useState<{ x: number; y: number } | null>(null)
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const cx = 130
-  const cy = 130
-  const r = 104
-  let angle = -Math.PI / 2
-  const active = slices.find(s => s.label === activeLabel)
-
-  function move(e: React.MouseEvent) {
-    const rect = wrapRef.current?.getBoundingClientRect()
-    if (rect) setTip({ x: e.clientX - rect.left, y: e.clientY - rect.top })
-  }
-
-  const paths = slices.map(slice => {
-    const portion = slice.value / total
-    const sweep = portion * Math.PI * 2
-    const start = angle
-    angle += sweep
-    const isActive = activeLabel === slice.label
-    const mid = start + sweep / 2
-    const shift = isActive && slices.length > 1 ? 7 : 0
-    const transform = `translate(${Math.cos(mid) * shift} ${Math.sin(mid) * shift})`
-    const common = {
-      className: `pieSlice ${isActive ? 'active' : ''} ${activeLabel && !isActive ? 'dim' : ''}`,
-      fill: slice.color,
-      transform,
-      onMouseEnter: () => onActive(slice.label),
-      onMouseMove: move,
-      onMouseLeave: () => { onActive(null); setTip(null) },
-    }
-    if (portion >= 0.999) {
-      return <circle key={slice.label} {...common} cx={cx} cy={cy} r={r} />
-    }
-    const x1 = cx + r * Math.cos(start)
-    const y1 = cy + r * Math.sin(start)
-    const x2 = cx + r * Math.cos(angle)
-    const y2 = cy + r * Math.sin(angle)
-    const large = sweep > Math.PI ? 1 : 0
-    return <path key={slice.label} {...common} d={`M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`} />
-  })
-  return <div className="pieWrap" ref={wrapRef}>
-    <svg className="pieChart" viewBox="0 0 260 260" role="img" aria-label="Lead status pie chart">{paths}</svg>
-    {active && tip && <div className="pieTooltip" style={{ left: tip.x + 14, top: tip.y + 14 }}>
-      <span className="legendSwatch" style={{ background: active.color }}></span>
-      <div><b>{active.label}</b><small>{active.value} lead{active.value === 1 ? '' : 's'} · {Math.round((active.value / total) * 1000) / 10}%</small></div>
-    </div>}
   </div>
 }
 

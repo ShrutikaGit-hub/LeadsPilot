@@ -14,7 +14,7 @@ from html import escape as html_escape
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from . import config
@@ -135,93 +135,15 @@ def _find_lead_by_token(token: str) -> Optional[dict]:
     })
 
 
-def record_open(token: str) -> bool:
-    lead = _find_lead_by_token(token)
-    if not lead:
-        return False
-    now = _now()
-    history = list(lead.get("email_history") or [])
-    item = _history_item({"email_history": history}, clean_token(token))
-    if item is not None:
-        item["open_count"] = int(item.get("open_count") or 0) + 1
-        item["last_opened_at"] = now
-        if not item.get("opened_at"):
-            item["opened_at"] = now
-    updates = {
-        "email_history": history,
-        "email_open_count": int(lead.get("email_open_count") or 0) + 1,
-        "email_last_opened_at": now,
-        "updated_at": now,
-    }
-    if not lead.get("email_opened_at"):
-        updates["email_opened_at"] = now
-    linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": updates})
-    return True
-
-
-def record_click(token: str) -> str:
-    """Record a profile-link click and return the destination URL."""
-    lead = _find_lead_by_token(token)
-    destination = ""
-    if lead:
-        item = _history_item(lead, clean_token(token))
-        destination = str((item or {}).get("profile_url") or lead.get("email_profile_url") or "").strip()
-        now = _now()
-        history = list(lead.get("email_history") or [])
-        item = _history_item({"email_history": history}, clean_token(token))
-        if item is not None:
-            item["profile_click_count"] = int(item.get("profile_click_count") or 0) + 1
-            item["last_profile_clicked_at"] = now
-            if not item.get("profile_clicked_at"):
-                item["profile_clicked_at"] = now
-            item["open_count"] = int(item.get("open_count") or 0)
-            if not item.get("opened_at"):
-                item["opened_at"] = now
-                item["open_count"] = max(item["open_count"], 1)
-        updates = {
-            "email_history": history,
-            "email_profile_click_count": int(lead.get("email_profile_click_count") or 0) + 1,
-            "email_last_profile_clicked_at": now,
-            "updated_at": now,
-        }
-        if not lead.get("email_profile_clicked_at"):
-            updates["email_profile_clicked_at"] = now
-        if not lead.get("email_opened_at"):
-            updates["email_opened_at"] = now
-            updates["email_open_count"] = max(int(lead.get("email_open_count") or 0), 1)
-            updates["email_last_opened_at"] = now
-        linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": updates})
-    if is_http_url(destination):
-        return destination
-    fallback = str(config.COMPANY_PROFILE_URL or "").strip()
-    return fallback if is_http_url(fallback) else ""
-
-
-def _pixel_response() -> Response:
-    return Response(content=PIXEL_GIF, media_type="image/gif", headers=PIXEL_HEADERS)
-
-
-@router.get("/open/{token}")
-def track_open(token: str):
-    try:
-        record_open(token)
-    except Exception:
-        logger.exception("Could not record email open for token")
-    return _pixel_response()
-
-
-@router.get("/click/{token}")
-def track_click(token: str):
-    destination = ""
-    try:
-        destination = record_click(token)
-    except Exception:
-        logger.exception("Could not record profile link click")
-        fallback = str(config.COMPANY_PROFILE_URL or "").strip()
-        destination = fallback if is_http_url(fallback) else ""
-    if not destination:
-        raise HTTPException(404, "Link not found")
-    return RedirectResponse(destination, status_code=302)
+ITEM_FIELDS = ("opened_at", "last_opened_at", "profile_clicked_at", "last_profile_clicked_at")
+ITEM_COUNTS = ("open_count", "profile_click_count")
+LEAD_FIELDS = ("email_opened_at", "email_last_opened_at", "email_profile_clicked_at", "email_last_profile_clicked_at")
+LEAD_COUNTS = ("email_open_count", "email_profile_click_count")
+BOT_AGENT_RE = re.compile(
+    r"bot\b|crawler|spider|scanner|barracuda|mimecast|proofpoint|python-requests|python-urllib|"
+    r"curl/|wget/|go-http-client|headless|java/|libwww|okhttp|scrapy|safelinks|urlscan",
+    re.I,
+)
 
 
 def _stamp(value) -> float:
@@ -235,15 +157,233 @@ def _latest(*values):
     return max(present, key=_stamp) if present else None
 
 
+def _earliest(*values):
+    present = [v for v in values if isinstance(v, datetime)]
+    return min(present, key=_stamp) if present else None
+
+
+def is_bounced(lead: dict) -> bool:
+    return lead.get("email_status") == "bounced" or bool(lead.get("email_bounce_reason"))
+
+
+def _too_soon(sent_at, opened_at) -> bool:
+    if not isinstance(sent_at, datetime) or not isinstance(opened_at, datetime):
+        return False
+    return _stamp(opened_at) - _stamp(sent_at) < config.EMAIL_OPEN_MIN_DELAY_SECONDS
+
+
+def _drop_opens(item: dict):
+    item["filtered_open_count"] = int(item.get("filtered_open_count") or 0) + int(item.get("open_count") or 0)
+    item["open_count"] = 0
+    item.pop("opened_at", None)
+    item.pop("last_opened_at", None)
+
+
+def clean_tracking(lead: dict) -> dict:
+    """Return a copy without bounced activity or opens recorded too soon after sending."""
+    history = [dict(item) for item in lead.get("email_history") or []]
+    cleaned = {**lead, "email_history": history}
+    if is_bounced(lead):
+        for item in history:
+            if item.get("opened_at") or item.get("open_count"):
+                _drop_opens(item)
+            for field in ITEM_FIELDS:
+                item.pop(field, None)
+            if "profile_click_count" in item:
+                item["profile_click_count"] = 0
+        for field in LEAD_FIELDS:
+            cleaned[field] = None
+        for field in LEAD_COUNTS:
+            cleaned[field] = 0
+        return cleaned
+
+    changed = False
+    for item in history:
+        first, sent = item.get("opened_at"), item.get("sent_at")
+        if not _too_soon(sent, first):
+            continue
+        changed = True
+        last = item.get("last_opened_at") or first
+        clicked = item.get("profile_clicked_at")
+        count = max(int(item.get("open_count") or 0), 1)
+        if not _too_soon(sent, last) and isinstance(last, datetime):
+            # Older records keep only the first and last open, so drop just the early one.
+            item["filtered_open_count"] = int(item.get("filtered_open_count") or 0) + 1
+            item["open_count"] = max(count - 1, 1)
+            item["opened_at"] = _earliest(clicked, last)
+        elif clicked:
+            item["filtered_open_count"] = int(item.get("filtered_open_count") or 0) + max(count - 1, 0)
+            item["open_count"] = 1
+            item["opened_at"] = item["last_opened_at"] = clicked
+        else:
+            item["open_count"] = count
+            _drop_opens(item)
+    if changed:
+        cleaned["email_opened_at"] = _earliest(*(i.get("opened_at") for i in history))
+        cleaned["email_last_opened_at"] = _latest(*(i.get("last_opened_at") or i.get("opened_at") for i in history))
+        cleaned["email_open_count"] = sum(int(i.get("open_count") or 0) for i in history)
+    return cleaned
+
+
+def _tracking_update(lead: dict) -> dict:
+    return {
+        "email_history": lead.get("email_history") or [],
+        **{field: lead.get(field) for field in LEAD_FIELDS},
+        **{field: int(lead.get(field) or 0) for field in LEAD_COUNTS},
+    }
+
+
+def clean_stored_tracking() -> int:
+    """Apply the open filters to activity that is already saved."""
+    updated = 0
+    query = {"$or": [{"email_opened_at": {"$ne": None}}, {"email_profile_clicked_at": {"$ne": None}}]}
+    for lead in linkedin_leads.find(query):
+        cleaned = _tracking_update(clean_tracking(lead))
+        if cleaned == _tracking_update(lead):
+            continue
+        result = linkedin_leads.update_one(
+            {"_id": lead["_id"], "email_open_count": lead.get("email_open_count")}, {"$set": cleaned},
+        )
+        updated += int(getattr(result, "modified_count", 0) or 0)
+    return updated
+
+
+def _ignore_reason(lead, item, now, user_agent="", ip="") -> str:
+    if is_bounced(lead):
+        return "bounced"
+    if user_agent and BOT_AGENT_RE.search(user_agent):
+        return "bot"
+    if ip and ip in config.EMAIL_TRACKING_IGNORED_IPS:
+        return "own_network"
+    source = item if item is not None else {}
+    if _too_soon(source.get("sent_at") or lead.get("email_sent_at"), now):
+        return "too_soon"
+    last = source.get("last_opened_at") if item is not None else lead.get("email_last_opened_at")
+    if isinstance(last, datetime) and _stamp(now) - _stamp(last) < config.EMAIL_OPEN_REPEAT_SECONDS:
+        return "repeat"
+    return ""
+
+
+def record_open(token: str, user_agent: str = "", ip: str = "") -> bool:
+    lead = _find_lead_by_token(token)
+    if not lead:
+        return False
+    now = _now()
+    lead = clean_tracking(lead)
+    history = lead["email_history"]
+    item = _history_item(lead, clean_token(token))
+    reason = _ignore_reason(lead, item, now, user_agent, ip)
+    if reason:
+        if item is not None and reason != "repeat":
+            item["filtered_open_count"] = int(item.get("filtered_open_count") or 0) + 1
+            linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": {"email_history": history}})
+        return False
+    if item is not None:
+        item["open_count"] = int(item.get("open_count") or 0) + 1
+        item["last_opened_at"] = now
+        if not item.get("opened_at"):
+            item["opened_at"] = now
+    updates = {
+        "email_history": history,
+        "email_open_count": int(lead.get("email_open_count") or 0) + 1,
+        "email_opened_at": lead.get("email_opened_at") or now,
+        "email_last_opened_at": now,
+        "updated_at": now,
+    }
+    linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": updates})
+    return True
+
+
+def record_click(token: str, user_agent: str = "") -> str:
+    """Record a profile-link click and return the destination URL."""
+    lead = _find_lead_by_token(token)
+    destination = ""
+    if lead:
+        item = _history_item(lead, clean_token(token))
+        destination = str((item or {}).get("profile_url") or lead.get("email_profile_url") or "").strip()
+    if lead and not is_bounced(lead) and not (user_agent and BOT_AGENT_RE.search(user_agent)):
+        now = _now()
+        lead = clean_tracking(lead)
+        history = lead["email_history"]
+        item = _history_item(lead, clean_token(token))
+        if item is not None:
+            item["profile_click_count"] = int(item.get("profile_click_count") or 0) + 1
+            item["last_profile_clicked_at"] = now
+            if not item.get("profile_clicked_at"):
+                item["profile_clicked_at"] = now
+            item["open_count"] = int(item.get("open_count") or 0)
+            if not item.get("opened_at"):
+                item["opened_at"] = now
+                item["open_count"] = max(item["open_count"], 1)
+        updates = {
+            "email_history": history,
+            "email_profile_click_count": int(lead.get("email_profile_click_count") or 0) + 1,
+            "email_last_profile_clicked_at": now,
+            "email_opened_at": lead.get("email_opened_at") or now,
+            "email_open_count": max(int(lead.get("email_open_count") or 0), 1),
+            "email_last_opened_at": lead.get("email_last_opened_at") or now,
+            "updated_at": now,
+        }
+        if not lead.get("email_profile_clicked_at"):
+            updates["email_profile_clicked_at"] = now
+        linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": updates})
+    if is_http_url(destination):
+        return destination
+    fallback = str(config.COMPANY_PROFILE_URL or "").strip()
+    return fallback if is_http_url(fallback) else ""
+
+
+def _pixel_response() -> Response:
+    return Response(content=PIXEL_GIF, media_type="image/gif", headers=PIXEL_HEADERS)
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return forwarded or (request.client.host if request.client else "")
+
+
+@router.get("/open/{token}")
+def track_open(token: str, request: Request):
+    try:
+        record_open(token, request.headers.get("user-agent", ""), _client_ip(request))
+    except Exception:
+        logger.exception("Could not record email open for token")
+    return _pixel_response()
+
+
+@router.get("/click/{token}")
+def track_click(token: str, request: Request):
+    destination = ""
+    try:
+        # Form links share this path, so servers without form tracking still redirect them.
+        from .linkedin.form_tracking import record_form_click
+        destination = record_form_click(token, request.headers.get("user-agent", ""), _client_ip(request))
+    except Exception:
+        logger.exception("Could not record form link click")
+    if destination:
+        return RedirectResponse(destination, status_code=302, headers={"Cache-Control": "no-store"})
+    try:
+        destination = record_click(token, request.headers.get("user-agent", ""))
+    except Exception:
+        logger.exception("Could not record profile link click")
+        fallback = str(config.COMPANY_PROFILE_URL or "").strip()
+        destination = fallback if is_http_url(fallback) else ""
+    if not destination:
+        raise HTTPException(404, "Link not found")
+    return RedirectResponse(destination, status_code=302)
+
+
 def _rate(part: int, whole: int) -> float:
     return round(part * 100 / whole, 1) if whole else 0.0
 
 
 def tracking_report(leads) -> dict:
-    """Summarize opens and profile-link clicks for the leads of one campaign."""
+    """Summarize opens and profile-link clicks. Bounced leads are listed but left out of the rates."""
     rows, steps = [], {}
-    untracked = 0
-    for lead in leads:
+    untracked = filtered = 0
+    for raw in leads:
+        lead = clean_tracking(raw)
+        bounced = is_bounced(lead)
         history = lead.get("email_history") or []
         tracked = [item for item in history if item.get("track_token")]
         if not tracked and not lead.get("email_track_token"):
@@ -252,6 +392,7 @@ def tracking_report(leads) -> dict:
             continue
         emails = []
         for item in tracked:
+            filtered += int(item.get("filtered_open_count") or 0)
             email = {
                 "step": int(item.get("step") or 1),
                 "sent_at": item.get("sent_at"),
@@ -264,6 +405,8 @@ def tracking_report(leads) -> dict:
                 "click_count": int(item.get("profile_click_count") or 0),
             }
             emails.append(email)
+            if bounced:
+                continue
             step = steps.setdefault(email["step"], {"step": email["step"], "sent": 0, "opened": 0, "clicked": 0})
             step["sent"] += 1
             step["opened"] += 1 if email["opened_at"] else 0
@@ -280,7 +423,9 @@ def tracking_report(leads) -> dict:
             "company": lead.get("outreach_company") or info.get("company") or "",
             "email": lead.get("email_to") or "",
             "subject": lead.get("email_subject") or "",
-            "status": "clicked" if clicked_at else "opened" if opened_at else "not_opened",
+            "status": "bounced" if bounced else "clicked" if clicked_at else "opened" if opened_at else "not_opened",
+            "bounce_reason": lead.get("email_bounce_reason") or "",
+            "campaign_id": str(lead.get("campaign_id") or ""),
             "sent_at": lead.get("email_sent_at"),
             "opened_at": opened_at,
             "last_opened_at": last_opened,
@@ -293,19 +438,25 @@ def tracking_report(leads) -> dict:
         })
     rows.sort(key=lambda r: (_stamp(r["last_activity_at"]), _stamp(r["sent_at"])), reverse=True)
     total = len(rows)
+    bounced_count = sum(1 for r in rows if r["status"] == "bounced")
+    delivered = total - bounced_count
     opened = sum(1 for r in rows if r["opened_at"])
     clicked = sum(1 for r in rows if r["clicked_at"])
     return {
         "enabled": tracking_enabled(),
+        "min_open_delay_seconds": config.EMAIL_OPEN_MIN_DELAY_SECONDS,
         "summary": {
             "tracked_leads": total,
-            "tracked_emails": sum(s["sent"] for s in steps.values()),
+            "delivered_leads": delivered,
+            "bounced": bounced_count,
+            "tracked_emails": sum(len(r["emails"]) for r in rows),
             "untracked_leads": untracked,
+            "filtered_opens": filtered,
             "opened": opened,
-            "not_opened": total - opened,
+            "not_opened": delivered - opened,
             "clicked": clicked,
-            "open_rate": _rate(opened, total),
-            "click_rate": _rate(clicked, total),
+            "open_rate": _rate(opened, delivered),
+            "click_rate": _rate(clicked, delivered),
             "total_opens": sum(r["open_count"] for r in rows),
             "total_clicks": sum(r["click_count"] for r in rows),
         },

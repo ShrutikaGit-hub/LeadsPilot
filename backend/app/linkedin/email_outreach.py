@@ -11,13 +11,16 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from ..config import COMPANY_PROFILE_URL, GEMINI_API_KEY
+from zoneinfo import ZoneInfo
+
+from ..config import COMPANY_PROFILE_URL, GEMINI_API_KEY, LINKEDIN_FOLLOW_UP_HOUR, LINKEDIN_SCHEDULE_TIMEZONE
 from ..db import linkedin_campaigns, linkedin_leads
 from ..default_linkedin_ai_prompt import apply_company_profile_url, email_prompt
 from ..services import EMAIL_RE, crawl_website
 from .contact_lookup import LOOKUP_SOURCES, fill_and_save_missing_contacts, stored_other_info_email
 from .dedupe import visible
 from .enrichment import SKIP_EMAIL_MARKERS, _public_email
+from .form_tracking import DEFAULT_SENDER, PROFILE_INTRO, SIGN_OFF_RE, strip_signature
 from .outreach import (
     FINAL_CHECK,
     _gemini_generate,
@@ -44,7 +47,7 @@ EMAIL_FIELDS = (
     "email_history", "email_ai_status", "email_ai_error", "email_follow_up_days",
     "email_track_token", "email_profile_url", "email_opened_at", "email_open_count",
     "email_last_opened_at", "email_profile_clicked_at", "email_profile_click_count",
-    "email_last_profile_clicked_at",
+    "email_last_profile_clicked_at", "email_bounce_reason",
 )
 
 
@@ -94,13 +97,35 @@ def campaign_max_emails(campaign: dict) -> int:
 
 
 def next_email_at(sent_at: datetime, completed_step: int, intervals=None) -> Optional[datetime]:
-    """Return the due time for the next send, or None when the sequence is finished."""
+    """Return the due time for the next send, at the follow-up hour, or None when finished."""
     if sent_at.tzinfo is None:
         sent_at = sent_at.replace(tzinfo=timezone.utc)
     days = list(intervals if intervals is not None else FOLLOW_UP_INTERVAL_DAYS)
     if completed_step < 1 or completed_step > len(days):
         return None
-    return sent_at + timedelta(days=int(days[completed_step - 1]))
+    try:
+        zone = ZoneInfo(LINKEDIN_SCHEDULE_TIMEZONE or "Asia/Kolkata")
+    except Exception:
+        zone = timezone.utc
+    local = sent_at.astimezone(zone) + timedelta(days=int(days[completed_step - 1]))
+    due = local.replace(hour=LINKEDIN_FOLLOW_UP_HOUR, minute=0, second=0, microsecond=0)
+    if due <= sent_at.astimezone(zone):
+        due += timedelta(days=1)
+    return due.astimezone(timezone.utc)
+
+
+def thread_subject(subject: str, step: int) -> str:
+    text = _text(subject)
+    if step <= 1 or not text:
+        return text
+    return text if text.lower().startswith("re:") else f"Re: {text}"
+
+
+def thread_headers(history) -> tuple[str, str]:
+    ids = [_text(item.get("message_id")) for item in history or [] if _text(item.get("message_id"))]
+    if not ids:
+        return "", ""
+    return ids[-1], " ".join(ids)
 
 
 def _usable_email(value: str) -> str:
@@ -217,7 +242,7 @@ def find_previous_linkedin_email(campaign_id: str, email: str, exclude_id=None) 
     query = {
         "campaign_id": campaign_id,
         "email_to": address,
-        "email_status": {"$in": ["sent", "queued", "sending"]},
+        "email_status": {"$in": ["sent", "queued", "sending", "bounced"]},
         "email_step": {"$gte": 1},
     }
     if exclude_id:
@@ -238,11 +263,37 @@ def split_email(raw: str) -> tuple[str, str]:
     return subject[:200], text[match.end():].strip()
 
 
+def with_sign_off(body: str, sender: str = "") -> str:
+    """End the email with 'Best regards,' only. The mailer adds the HTML signature."""
+    text = _text(body).replace("\r\n", "\n")
+    lines = text.split("\n")
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    tail = filled[-10:]
+    core = None
+    for pos, index in enumerate(tail):
+        line = lines[index].strip().strip("*_ ")
+        rest = [lines[i].strip() for i in tail[pos + 1:]]
+        # Long signature lines are allowed when they are links.
+        if index and len(line) <= 60 and SIGN_OFF_RE.match(line) and all(
+            len(r) <= 80 or "http" in r for r in rest
+        ):
+            core = "\n".join(lines[:index]).strip()
+            break
+    if core is None:
+        core = strip_signature(text, _text(sender) or DEFAULT_SENDER)
+    core = core or text
+    profile = _text(COMPANY_PROFILE_URL)
+    # Click tracking needs the profile link, so keep it if it sat in the removed signature.
+    if profile and profile in text and profile not in core:
+        core = f"{core}\n\n{PROFILE_INTRO}\n{profile}"
+    return f"{core}\n\nBest regards,"
+
+
 def _fallback_email(lead: dict, campaign: dict, company: str) -> str:
     author = _text((lead.get("lead") or {}).get("name") or (lead.get("post") or {}).get("author_name"))
     template = _text(campaign.get("message_template")) or (
         "Hello {{business_name}},\n\nI read your recent LinkedIn post and would like to discuss "
-        f"a potential collaboration.\n\nBest regards,\n{_text(campaign.get('sender_name'))}"
+        "a potential collaboration."
     )
     return template.replace("{{business_name}}", company or author or "there").replace("{{city}}", "")
 
@@ -254,7 +305,7 @@ def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: s
     saved_subject = _text(lead.get("email_subject"))
     if step <= 1 and previous and saved_subject and lead.get("email_ai_status") in ("generated", "reused"):
         # An earlier attempt wrote this email but could not send it.
-        return saved_subject, previous, "reused", ""
+        return saved_subject, with_sign_off(previous, campaign.get("sender_name")), "reused", ""
 
     notes = ""
     if step > 1:
@@ -263,7 +314,7 @@ def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: s
             "For this email, these rules replace any conflicting campaign instruction:\n"
             "- Write 40-70 words. Do not repeat the full original pitch.\n"
             "- Mention briefly that you emailed earlier. Do not claim they replied.\n"
-            "- Keep one CTA, the signature, and the required output format.\n"
+            "- Keep one CTA, the sign-off, and the required output format.\n"
             f"Previous email:\n{previous or '(not available)'}\n"
         )
     elif lead.get("form_submit_status") in ("confirmed", "attempted", "submitted") and _text(lead.get("generated_message")):
@@ -283,6 +334,7 @@ Follow these campaign instructions exactly:
 Configured SocialChamps company profile URL: {COMPANY_PROFILE_URL or "(unavailable)"}
 {notes}
 {FINAL_CHECK}
+- End the email with "Best regards," on its own line. Write nothing after it: no name, title, company, phone, email, or website. The email signature is added automatically. This overrides any conflicting campaign instruction.
 """
     try:
         subject, body = split_email(plain_text(_gemini_generate(prompt, tools=website_tools(website))))
@@ -296,7 +348,7 @@ Configured SocialChamps company profile URL: {COMPANY_PROFILE_URL or "(unavailab
         # Follow-ups keep the first email's subject.
         history = lead.get("email_history") or [{}]
         subject = saved_subject or _text(history[-1].get("subject"))
-    return subject or default_subject, body[:5000], status, error
+    return subject or default_subject, with_sign_off(body[:5000], campaign.get("sender_name")), status, error
 
 
 def _email_enabled(campaign: dict) -> bool:
@@ -309,7 +361,9 @@ def maybe_queue_email_outreach(lead_id: str, campaign_id: str) -> bool:
         return False
     if campaign.get("status") == "cancelled" or campaign.get("cancel_requested"):
         return False
-    lead = linkedin_leads.find_one({"_id": lead_id}, {"relevance": 1, "email_status": 1, "email_step": 1}) or {}
+    lead = linkedin_leads.find_one({"_id": lead_id}, {"relevance": 1, "email_status": 1, "email_step": 1, "email_bounce_reason": 1, "noise_status": 1}) or {}
+    if lead.get("noise_status") == "noise":
+        return False
     if lead.get("relevance") == "not_relevant":
         _save_email(lead_id, {
             "email_status": "skipped",
@@ -319,8 +373,11 @@ def maybe_queue_email_outreach(lead_id: str, campaign_id: str) -> bool:
         })
         return False
 
+    if lead.get("email_status") == "bounced" or lead.get("email_bounce_reason"):
+        return False
+
     claimed = linkedin_leads.find_one_and_update(
-        {"_id": lead_id, "email_status": {"$nin": ["queued", "sending", "sent"]}},
+        {"_id": lead_id, "email_status": {"$nin": ["queued", "sending", "sent", "bounced"]}},
         {"$set": {
             "email_status": "queued",
             "email_error": "",
@@ -356,7 +413,7 @@ def pending_email_leads(campaign_id: str) -> list[dict]:
     pending = []
     for lead in leads:
         status = lead.get("email_status")
-        if status in ("queued", "sending", "sent", "stopped", "skipped"):
+        if status in ("queued", "sending", "sent", "stopped", "skipped", "bounced"):
             continue
         if int(lead.get("email_step") or 0) >= 1:
             continue
@@ -438,6 +495,8 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
     lead = linkedin_leads.find_one({"_id": lead_id})
     if not lead:
         return {"email_status": "failed", "email_error": "Lead was not found."}
+    if lead.get("noise_status") == "noise":
+        return {"status": "noise"}
 
     claimed = linkedin_leads.find_one_and_update(
         {"_id": lead_id, "email_status": "queued"},
@@ -474,6 +533,16 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
             "email_sequence_active": False,
             "next_email_at": None,
             "email_error": "Lead was marked not relevant, so no email was sent.",
+        }
+        _save_email(lead_id, result)
+        return result
+
+    if lead.get("email_status") == "bounced" or lead.get("email_bounce_reason"):
+        result = {
+            "email_status": "bounced",
+            "email_sequence_active": False,
+            "next_email_at": None,
+            "email_error": lead.get("email_error") or "The previous email bounced, so follow-ups were stopped.",
         }
         _save_email(lead_id, result)
         return result
@@ -545,11 +614,23 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
             lead_id,
         )
     profile_url = _text(COMPANY_PROFILE_URL)
+    history = list(lead.get("email_history") or [])
+    in_reply_to, references = thread_headers(history)
+    if step > 1 and not in_reply_to:
+        from .bounces import recover_thread_ids
+        recovered = recover_thread_ids(recipient)
+        if recovered:
+            in_reply_to, references = recovered[-1], " ".join(recovered)
+            if history:
+                history[-1]["message_id"] = history[-1].get("message_id") or recovered[-1]
+    subject = thread_subject(subject, step)
+    message_id = ""
     try:
-        send_linkedin_outreach_email(
+        message_id = send_linkedin_outreach_email(
             recipient, subject, message, reply_to=_text(campaign.get("sender_email")),
             track_token=track_token, profile_url=profile_url,
-        )
+            in_reply_to=in_reply_to, references=references,
+        ) or ""
     except Exception as exc:
         result = {
             "email_status": "failed",
@@ -569,13 +650,13 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
     now = _now()
     intervals = campaign_follow_up_days(campaign)
     nxt = next_email_at(now, step, intervals)
-    history = list(lead.get("email_history") or [])
     history.append({
         "step": step,
         "sent_at": now,
         "to": recipient,
         "subject": subject,
         "status": "sent",
+        "message_id": message_id,
         **({
             "track_token": track_token,
             "profile_url": profile_url,

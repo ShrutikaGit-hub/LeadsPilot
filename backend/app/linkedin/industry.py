@@ -427,7 +427,7 @@ def classify_website(website: str) -> dict:
 
 def classify_linkedin_lead(lead: dict) -> dict:
     """Classify one LinkedIn lead and persist the industry fields."""
-    if not lead:
+    if not lead or lead.get("noise_status") == "noise":
         return lead
     website = classification_website(lead)
     key = site_key(website) if website else ""
