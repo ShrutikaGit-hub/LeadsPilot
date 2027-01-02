@@ -126,6 +126,48 @@ export type LinkedInLead = {
   industry_category_id?: number | null
   industry_category?: string | null
   industry_status?: string | null
+  industry_reason?: string | null
+}
+
+export type TrackingStatus = 'not_opened' | 'opened' | 'clicked'
+
+type TrackingActivity = {
+  subject: string
+  sent_at: string | null
+  opened_at: string | null
+  last_opened_at: string | null
+  open_count: number
+  clicked_at: string | null
+  last_clicked_at: string | null
+  click_count: number
+}
+
+export type TrackedLead = TrackingActivity & {
+  id: string
+  name: string
+  company: string
+  email: string
+  status: TrackingStatus
+  last_activity_at: string | null
+  emails: (TrackingActivity & { step: number })[]
+}
+
+export type TrackingReport = {
+  enabled: boolean
+  summary: {
+    tracked_leads: number
+    tracked_emails: number
+    untracked_leads: number
+    opened: number
+    not_opened: number
+    clicked: number
+    open_rate: number
+    click_rate: number
+    total_opens: number
+    total_clicks: number
+  }
+  steps: { step: number; sent: number; opened: number; clicked: number; open_rate: number; click_rate: number }[]
+  items: TrackedLead[]
 }
 
 export type LinkedInStats = {
@@ -176,7 +218,9 @@ export const INDUSTRY_CATEGORIES = [
 
 export function industryCategoryLabel(lead: { industry_category?: string | null; industry_status?: string | null }) {
   if (lead.industry_category?.trim()) return lead.industry_category.trim()
-  if (lead.industry_status === 'no_website' || lead.industry_status === 'uncategorized') return 'Uncategorized'
+  if (lead.industry_status === 'no_website') return '—'
+  if (lead.industry_status === 'uncategorized') return 'Uncategorized'
+  if (lead.industry_status === 'failed') return 'Retry pending'
   return '—'
 }
 
@@ -413,6 +457,8 @@ export const linkedinService = {
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/cancel`, { method: 'POST' }),
   results: (token: string, id: string, params: URLSearchParams) =>
     request<LinkedInLeadPage>(token, `/linkedin/campaigns/${id}/results?${params}`),
+  tracking: (token: string, id: string) =>
+    request<TrackingReport>(token, `/linkedin/campaigns/${id}/tracking`),
   leads: (token: string, params: URLSearchParams) =>
     request<LinkedInLeadPage>(token, `/linkedin/leads?${params}`),
   lead: (token: string, id: string) => request<LinkedInLead>(token, `/linkedin/leads/${id}`),

@@ -1,0 +1,10 @@
+---
+description: LinkedIn lead industry categorization must use only the company website
+alwaysApply: true
+---
+
+# LinkedIn industry categorization
+
+- Categorize a LinkedIn lead's industry using only the content of its company website (`backend/app/linkedin/industry.py`).
+- If the lead has no website, leave the category empty and do not call Gemini.
+- Never use the LinkedIn post, the author's profile or headline, the company name, or web search to choose a category.

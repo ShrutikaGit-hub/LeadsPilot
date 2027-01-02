@@ -222,3 +222,96 @@ def track_click(token: str):
     if not destination:
         raise HTTPException(404, "Link not found")
     return RedirectResponse(destination, status_code=302)
+
+
+def _stamp(value) -> float:
+    if not isinstance(value, datetime):
+        return 0.0
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _latest(*values):
+    present = [v for v in values if isinstance(v, datetime)]
+    return max(present, key=_stamp) if present else None
+
+
+def _rate(part: int, whole: int) -> float:
+    return round(part * 100 / whole, 1) if whole else 0.0
+
+
+def tracking_report(leads) -> dict:
+    """Summarize opens and profile-link clicks for the leads of one campaign."""
+    rows, steps = [], {}
+    untracked = 0
+    for lead in leads:
+        history = lead.get("email_history") or []
+        tracked = [item for item in history if item.get("track_token")]
+        if not tracked and not lead.get("email_track_token"):
+            if history or lead.get("email_sent_at"):
+                untracked += 1
+            continue
+        emails = []
+        for item in tracked:
+            email = {
+                "step": int(item.get("step") or 1),
+                "sent_at": item.get("sent_at"),
+                "subject": item.get("subject") or "",
+                "opened_at": item.get("opened_at"),
+                "last_opened_at": item.get("last_opened_at") or item.get("opened_at"),
+                "open_count": int(item.get("open_count") or 0),
+                "clicked_at": item.get("profile_clicked_at"),
+                "last_clicked_at": item.get("last_profile_clicked_at") or item.get("profile_clicked_at"),
+                "click_count": int(item.get("profile_click_count") or 0),
+            }
+            emails.append(email)
+            step = steps.setdefault(email["step"], {"step": email["step"], "sent": 0, "opened": 0, "clicked": 0})
+            step["sent"] += 1
+            step["opened"] += 1 if email["opened_at"] else 0
+            step["clicked"] += 1 if email["clicked_at"] else 0
+        info = lead.get("lead") or {}
+        post = lead.get("post") or {}
+        opened_at = lead.get("email_opened_at")
+        clicked_at = lead.get("email_profile_clicked_at")
+        last_opened = lead.get("email_last_opened_at") or opened_at
+        last_clicked = lead.get("email_last_profile_clicked_at") or clicked_at
+        rows.append({
+            "id": str(lead.get("_id")),
+            "name": info.get("name") or post.get("author_name") or "",
+            "company": lead.get("outreach_company") or info.get("company") or "",
+            "email": lead.get("email_to") or "",
+            "subject": lead.get("email_subject") or "",
+            "status": "clicked" if clicked_at else "opened" if opened_at else "not_opened",
+            "sent_at": lead.get("email_sent_at"),
+            "opened_at": opened_at,
+            "last_opened_at": last_opened,
+            "open_count": int(lead.get("email_open_count") or 0),
+            "clicked_at": clicked_at,
+            "last_clicked_at": last_clicked,
+            "click_count": int(lead.get("email_profile_click_count") or 0),
+            "last_activity_at": _latest(last_opened, last_clicked),
+            "emails": emails,
+        })
+    rows.sort(key=lambda r: (_stamp(r["last_activity_at"]), _stamp(r["sent_at"])), reverse=True)
+    total = len(rows)
+    opened = sum(1 for r in rows if r["opened_at"])
+    clicked = sum(1 for r in rows if r["clicked_at"])
+    return {
+        "enabled": tracking_enabled(),
+        "summary": {
+            "tracked_leads": total,
+            "tracked_emails": sum(s["sent"] for s in steps.values()),
+            "untracked_leads": untracked,
+            "opened": opened,
+            "not_opened": total - opened,
+            "clicked": clicked,
+            "open_rate": _rate(opened, total),
+            "click_rate": _rate(clicked, total),
+            "total_opens": sum(r["open_count"] for r in rows),
+            "total_clicks": sum(r["click_count"] for r in rows),
+        },
+        "steps": [
+            {**s, "open_rate": _rate(s["opened"], s["sent"]), "click_rate": _rate(s["clicked"], s["sent"])}
+            for _, s in sorted(steps.items())
+        ],
+        "items": rows,
+    }

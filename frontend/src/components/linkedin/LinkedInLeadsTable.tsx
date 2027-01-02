@@ -218,7 +218,7 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
               <td><ExpandableText content={text(lead.name || lead.lead?.name || lead.post?.author_name)} lines={4} className="shortCell" /></td>
               <td><ExpandableText content={text(lead.job_title || lead.lead?.job_title || lead.enrichment?.job_title)} lines={4} className="shortCell" /></td>
               <td><ExpandableText content={text(company)} lines={4} className="shortCell" /></td>
-              <td><ExpandableText content={industryCategoryLabel(lead)} lines={4} className="shortCell" /></td>
+              <td title={lead.industry_reason || undefined}><ExpandableText content={industryCategoryLabel(lead)} lines={4} className="shortCell" /></td>
               <td><ExpandableText content={postContent} lines={4} /></td>
               <td><OtherInfo links={links} limit={4} /></td>
               <td><FormFillCell lead={lead} onView={() => setOpenLead(lead)} /></td>

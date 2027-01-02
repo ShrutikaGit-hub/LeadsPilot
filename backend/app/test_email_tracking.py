@@ -125,7 +125,29 @@ def test_tracking_pixel_is_appended_after_signature():
     assert html.index("Karina Nimkar") < html.index("/api/track/open/abc")
 
 
+def test_tracking_report_summarizes_campaign():
+    from datetime import datetime
+    from app.email_tracking import tracking_report
+
+    sent, seen = datetime(2027, 1, 1, 10), datetime(2027, 1, 1, 11)
+    cold = {"_id": "a", "email_sent_at": seen, "email_history": [{"step": 1, "track_token": "t1", "sent_at": seen}]}
+    hot = {
+        "_id": "b", "email_sent_at": sent, "email_opened_at": seen, "email_open_count": 2,
+        "email_profile_clicked_at": seen, "email_profile_click_count": 1,
+        "email_history": [{"step": 1}, {"step": 2, "track_token": "t2", "opened_at": seen, "profile_clicked_at": seen}],
+    }
+    report = tracking_report([cold, hot, {"_id": "c", "email_history": [{"step": 1}]}])
+    summary = report["summary"]
+    assert (summary["tracked_leads"], summary["untracked_leads"], summary["tracked_emails"]) == (2, 1, 2)
+    assert summary["open_rate"] == 50.0 and summary["total_opens"] == 2
+    assert [r["status"] for r in report["items"]] == ["clicked", "not_opened"]
+    assert report["steps"][1]["click_rate"] == 100.0
+    assert "track_token" not in str(report)
+    assert tracking_report([])["summary"]["open_rate"] == 0.0
+
+
 if __name__ == "__main__":
+    test_tracking_report_summarizes_campaign()
     dummy = Dummy()
     test_tracking_urls_need_public_base(dummy)
     test_profile_link_is_rewritten_for_text_and_html(dummy)

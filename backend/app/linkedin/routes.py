@@ -25,6 +25,7 @@ from ..config import (
 )
 from ..default_linkedin_ai_prompt import DEFAULT_EMAIL_AI_PROMPT, DEFAULT_LINKEDIN_AI_PROMPT, email_prompt, form_prompt
 from ..db import linkedin_campaigns, linkedin_leads
+from ..email_tracking import tracking_report
 from ..mailer import smtp_configured
 from ..providers.linkedin_actors import (
     ALL_COMMENTS,
@@ -915,6 +916,20 @@ def campaign_results(
         for x in linkedin_leads.find(query).sort(_sort_spec(sort, order)).skip(skip).limit(page_size)
     ]
     return {"items": rows, "total": total, "page": page, "page_size": page_size}
+
+
+TRACKING_PROJECTION = {field: 1 for field in (
+    "lead.name", "lead.company", "post.author_name", "outreach_company", "email_to", "email_subject",
+    "email_sent_at", "email_history", "email_track_token", "email_opened_at", "email_last_opened_at",
+    "email_open_count", "email_profile_clicked_at", "email_last_profile_clicked_at", "email_profile_click_count",
+)}
+
+
+@router.get("/campaigns/{campaign_id}/tracking")
+def campaign_tracking(campaign_id: str, user=Depends(get_current_user)):
+    query = _lead_query(campaign_id)
+    query["email_step"] = {"$gte": 1}
+    return serialize_nested(tracking_report(linkedin_leads.find(query, TRACKING_PROJECTION)))
 
 
 @router.get("/campaigns/{campaign_id}/export")

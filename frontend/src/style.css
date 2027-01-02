@@ -2352,6 +2352,20 @@ tbody tr:hover { background: #f1faf5; }
     color: #53635b;
 }
 
+.campaignViewTabs { padding: 0 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.trackingStats { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 0; padding: 4px 16px 12px; }
+.trackingStats .stat { text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 16px; }
+.trackingStats .stat.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.trackingNote { margin: 0; padding: 0 16px 12px; font-size: 12px; color: #59685f; }
+.trackingSteps { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0 16px 14px; font-size: 12px; color: #59685f; }
+.trackingSteps b { margin-right: 8px; color: #1f2933; }
+.linkedinLeadsPanel table.trackingTable { min-width: 860px; }
+.trackingTable td { overflow-wrap: anywhere; }
+.trackingToggle { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
+.trackingToggle svg { flex: none; }
+.trackingSub { display: block; margin-top: 3px; color: #7a8880; }
+.trackingDetail td { background: #f6faf8; }
+
 footer { justify-content: center; padding: 14px 3px; }
 
 @media (max-width: 650px) {

@@ -346,6 +346,7 @@ export default function LinkedInWorkspace({
       onDelete={deleteCampaign}
     />}
     {campaignsTab && <LinkedInCampaigns
+      token={token}
       campaigns={campaigns}
       selectedId={selectedId}
       selectedCampaign={selectedCampaign}
