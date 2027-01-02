@@ -17,6 +17,7 @@ excluded_sites = db["excluded_sites"]
 password_resets = db["password_resets"]
 linkedin_campaigns = db["linkedin_campaigns"]
 linkedin_leads = db["linkedin_leads"]
+linkedin_brands = db["linkedin_brands"]
 linkedin_industry_cache = db["linkedin_industry_cache"]
 
 try:

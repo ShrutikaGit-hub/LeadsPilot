@@ -4,10 +4,11 @@ import NoiseLeads from '../../components/linkedin/NoiseLeads'
 import EmailTracking from '../../components/linkedin/EmailTracking'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
-import { INDUSTRY_CATEGORIES, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
+import { INDUSTRY_CATEGORIES, brandLabel, type CampaignBrand, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
 
 export default function LinkedInLeads({
   token,
+  brand,
   campaigns,
   leads,
   total,
@@ -39,6 +40,7 @@ export default function LinkedInLeads({
 }: {
   onReleased: () => void
   token: string
+  brand: CampaignBrand
   campaigns: LinkedInCampaign[]
   leads: LinkedInLead[]
   total: number
@@ -72,7 +74,7 @@ export default function LinkedInLeads({
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return <section className="panel campaignLeadsPanel linkedinLeadsPanel">
     <div className="panelHead">
-      <div><h2>All leads</h2><p>{total} lead{total === 1 ? '' : 's'} across all campaigns</p></div>
+      <div><h2>{brandLabel(brand)} leads</h2><p>{total} lead{total === 1 ? '' : 's'} across {brandLabel(brand)} campaigns</p></div>
     </div>
     <div className="adminTabs campaignViewTabs">
       <button type="button" className={`secondary ${view === 'leads' ? 'activeTab' : ''}`} aria-pressed={view === 'leads'} onClick={() => setView('leads')}><Users size={15} /> Leads</button>
@@ -89,8 +91,8 @@ export default function LinkedInLeads({
         </label>
       </div>
       {view === 'noise'
-        ? <NoiseLeads key={campaignId || 'all'} token={token} campaignId={campaignId} showCampaign={!campaignId} onReleased={onReleased} />
-        : <EmailTracking key={campaignId || 'all'} token={token} campaignId={campaignId} showCampaign={!campaignId} />}
+        ? <NoiseLeads key={campaignId || 'all'} token={token} brand={brand} campaignId={campaignId} showCampaign={!campaignId} onReleased={onReleased} />
+        : <EmailTracking key={campaignId || 'all'} token={token} brand={brand} campaignId={campaignId} showCampaign={!campaignId} />}
     </> : <>
     <div className="filterRow linkedinFilterRow">
         <label className="inlineField">From<input type="date" value={fromDate} onChange={e => onFromDate(e.target.value)} /></label>

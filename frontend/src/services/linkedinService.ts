@@ -3,9 +3,35 @@ import type { LeadReport } from '../components/ReportChart'
 const API = '/api'
 const TOKEN_KEY = 'leadpilot_token'
 
+export type CampaignBrand = string
+export type BrandOption = { id: CampaignBrand; label: string; website?: string; ai_prompt?: string; email_ai_prompt?: string }
+export type NewBrandPayload = { name: string; website: string; description: string }
+
+export const CAMPAIGN_BRANDS: BrandOption[] = [
+  { id: 'socialchamps', label: 'SocialChamps' },
+  { id: 'sociocreator', label: 'SocioCreator' },
+]
+
+const brandLabels = new Map(CAMPAIGN_BRANDS.map(b => [b.id, b.label]))
+
+export function rememberBrands(brands: BrandOption[]) {
+  for (const b of brands) brandLabels.set(b.id, b.label)
+  return brands
+}
+
+export function campaignBrand(campaign?: { brand?: CampaignBrand } | null): CampaignBrand {
+  return campaign?.brand || 'socialchamps'
+}
+
+export function brandLabel(brand: CampaignBrand) {
+  return brandLabels.get(brand) || brand.replace(/^custom-/, '')
+}
+
 export type LinkedInCampaign = {
   id: string
   name: string
+  brand?: CampaignBrand
+  brand_label?: string
   campaign_name?: string
   target_profile_url: string
   target_profile_name?: string
@@ -271,7 +297,15 @@ export type LinkedInConfig = {
   email_max_sends?: number
   default_ai_prompt?: string
   default_email_ai_prompt?: string
+  brand_prompts?: Partial<Record<CampaignBrand, { ai_prompt: string; email_ai_prompt: string }>>
   industry_categories?: { id: number; label: string }[]
+}
+
+// The same config with the default prompts of one brand.
+export function brandConfig(config: LinkedInConfig | null, brand: CampaignBrand, brands: BrandOption[] = []): LinkedInConfig | null {
+  if (!config || brand === 'socialchamps') return config
+  const prompts = config.brand_prompts?.[brand] || brands.find(b => b.id === brand)
+  return { ...config, default_ai_prompt: prompts?.ai_prompt || '', default_email_ai_prompt: prompts?.email_ai_prompt || '' }
 }
 
 export const INDUSTRY_CATEGORIES = [
@@ -337,7 +371,7 @@ export type LinkedInCampaignEditPayload = LinkedInOutreachPayload & {
   enrich_contacts: boolean
 }
 
-export type LinkedInCampaignPayload = LinkedInCampaignEditPayload & { timezone: string }
+export type LinkedInCampaignPayload = LinkedInCampaignEditPayload & { timezone: string; brand: CampaignBrand }
 
 export function profileSlug(url?: string | null) {
   return (url || '').replace(/\/+$/, '').split('/').pop() || ''
@@ -510,14 +544,21 @@ export function validateLinkedInProfileUrl(value: string) {
 export const linkedinService = {
   config: (token: string) => request<LinkedInConfig>(token, '/linkedin/config'),
   stats: (token: string) => request<LinkedInStats>(token, '/linkedin/stats'),
-  campaigns: (token: string) => request<LinkedInCampaign[]>(token, '/linkedin/campaigns'),
+  campaigns: async (token: string) => {
+    const list = await request<LinkedInCampaign[]>(token, '/linkedin/campaigns')
+    rememberBrands(list.filter(c => c.brand && c.brand_label).map(c => ({ id: c.brand!, label: c.brand_label! })))
+    return list
+  },
+  brands: async (token: string) => rememberBrands(await request<BrandOption[]>(token, '/linkedin/brands')),
+  createBrand: async (token: string, payload: NewBrandPayload) =>
+    rememberBrands([await request<BrandOption>(token, '/linkedin/brands', { method: 'POST', body: JSON.stringify(payload) })])[0],
   campaign: (token: string, id: string) => request<LinkedInCampaign>(token, `/linkedin/campaigns/${id}`),
   createCampaign: (token: string, payload: LinkedInCampaignPayload) =>
     request<{ id: string; message: string }>(token, '/linkedin/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
   startCampaign: (token: string, id: string) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/start`, { method: 'POST' }),
-  profiles: (token: string, campaignId = '') =>
-    request<LinkedInProfileOption[]>(token, `/linkedin/profiles${campaignId ? `?campaign_id=${encodeURIComponent(campaignId)}` : ''}`),
+  profiles: (token: string, campaignId = '', brand = '') =>
+    request<LinkedInProfileOption[]>(token, `/linkedin/profiles${campaignId ? `?campaign_id=${encodeURIComponent(campaignId)}` : brand ? `?brand=${brand}` : ''}`),
   editCampaign: (token: string, id: string, payload: LinkedInCampaignEditPayload) =>
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   setRelevance: (token: string, leadId: string, relevance: LeadRelevance) =>
@@ -533,8 +574,8 @@ export const linkedinService = {
     request<{ id: string; message: string }>(token, `/linkedin/campaigns/${id}/cancel`, { method: 'POST' }),
   results: (token: string, id: string, params: URLSearchParams) =>
     request<LinkedInLeadPage>(token, `/linkedin/campaigns/${id}/results?${params}`),
-  tracking: (token: string, id = '') =>
-    request<TrackingReport>(token, id ? `/linkedin/campaigns/${id}/tracking` : '/linkedin/tracking'),
+  tracking: (token: string, id = '', brand = '') =>
+    request<TrackingReport>(token, id ? `/linkedin/campaigns/${id}/tracking` : `/linkedin/tracking${brand ? `?brand=${brand}` : ''}`),
   noise: (token: string, params: URLSearchParams) => request<LinkedInLeadPage>(token, `/linkedin/noise?${params}`),
   releaseLead: (token: string, leadId: string) =>
     request<{ id: string; message: string }>(token, `/linkedin/leads/${leadId}/release`, { method: 'POST' }),

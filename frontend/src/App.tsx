@@ -3,6 +3,7 @@ import { getCitiesOfState, getCountries, getStatesOfCountry, type ICity, type IC
 import { Activity, Building2, CircleHelp, Copy, Download, FileText, Globe2, LayoutDashboard, LoaderCircle, LogOut, MessageSquare, PieChart as PieChartIcon, Plus, RefreshCw, Search, ShieldCheck, Users, ChevronDown, Mail, Phone, ExternalLink } from 'lucide-react'
 import ReportChart, { CheckboxMultiSelect, type LeadReport } from './components/ReportChart'
 import LinkedInWorkspace, { type LinkedInTab } from './pages/linkedin/LinkedInWorkspace'
+import { CAMPAIGN_BRANDS, brandLabel, linkedinService, type BrandOption, type CampaignBrand } from './services/linkedinService'
 import { ExpandableText, OtherInfo, externalHref, hostLabel, type InfoLink } from './components/LeadCells'
 
 const API = '/api'
@@ -93,7 +94,7 @@ function isLinkedInTab(tab: UserTab) {
   return tab === 'linkedin-dashboard' || tab === 'linkedin-campaigns' || tab === 'linkedin-leads' || tab === 'linkedin-campaign' || tab === 'linkedin-report'
 }
 
-function pageTitle(tab: UserTab, isAdmin: boolean) {
+function pageTitle(tab: UserTab, isAdmin: boolean, brand: CampaignBrand) {
   if (isAdmin) return 'Admin dashboard'
   if (tab === 'dashboard') return 'Website Dashboard'
   if (tab === 'campaigns') return 'All campaigns'
@@ -101,8 +102,8 @@ function pageTitle(tab: UserTab, isAdmin: boolean) {
   if (tab === 'report') return 'Report'
   if (tab === 'linkedin-dashboard') return 'LinkedIn Dashboard'
   if (tab === 'linkedin-campaigns' || tab === 'linkedin-campaign') return 'All campaigns'
-  if (tab === 'linkedin-leads') return 'All leads'
-  if (tab === 'linkedin-report') return 'LinkedIn Report'
+  if (tab === 'linkedin-leads') return `Leads for ${brandLabel(brand)}`
+  if (tab === 'linkedin-report') return `Report for ${brandLabel(brand)}`
   return 'Dashboard'
 }
 
@@ -197,6 +198,10 @@ export default function App() {
   const [form, setForm] = useState(initialForm)
   const [tab, setTab] = useState<UserTab>('dashboard')
   const [showLinkedInForm, setShowLinkedInForm] = useState(false)
+  const [linkedInBrand, setLinkedInBrand] = useState<CampaignBrand>('socialchamps')
+  const [brands, setBrands] = useState<BrandOption[]>(CAMPAIGN_BRANDS)
+  const [leadsNavOpen, setLeadsNavOpen] = useState(false)
+  const [reportNavOpen, setReportNavOpen] = useState(false)
   const [allUserLeads, setAllUserLeads] = useState<Lead[]>([])
   const [leadReport, setLeadReport] = useState<LeadReport>({ total: 0, statuses: [] })
   const [filterFromDate, setFilterFromDate] = useState('')
@@ -229,6 +234,10 @@ export default function App() {
     setCampLeadStatus('')
     setError('')
     setShowLinkedInForm(false)
+    setLinkedInBrand('socialchamps')
+    setBrands(CAMPAIGN_BRANDS)
+    setLeadsNavOpen(false)
+    setReportNavOpen(false)
     setTab('dashboard')
   }
 
@@ -424,6 +433,13 @@ export default function App() {
       setError(e.message)
     }
   }
+
+  useEffect(() => {
+    if (!token || !user || userIsAdmin(user)) return
+    let cancelled = false
+    linkedinService.brands(token).then(list => { if (!cancelled) setBrands(list) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [token, user])
 
   useEffect(() => {
     if (token && user) load()
@@ -741,8 +757,10 @@ export default function App() {
         <div className="navLabel navLabelSpaced">LINKEDIN LEADS</div>
         <button className={`nav ${tab === 'linkedin-dashboard' ? 'active' : ''}`} onClick={() => setTab('linkedin-dashboard')}><LayoutDashboard size={17} /> LinkedIn Dashboard</button>
         <button className={`nav ${tab === 'linkedin-campaigns' || tab === 'linkedin-campaign' ? 'active' : ''}`} onClick={() => setTab('linkedin-campaigns')}><MessageSquare size={17} /> LinkedIn Campaigns</button>
-        <button className={`nav ${tab === 'linkedin-leads' ? 'active' : ''}`} onClick={() => setTab('linkedin-leads')}><Users size={17} /> LinkedIn Leads</button>
-        <button className={`nav ${tab === 'linkedin-report' ? 'active' : ''}`} onClick={() => setTab('linkedin-report')}><PieChartIcon size={17} /> LinkedIn Report</button>
+        <button type="button" className={`nav navParent ${tab === 'linkedin-leads' ? 'current' : ''}`} aria-expanded={leadsNavOpen} onClick={() => setLeadsNavOpen(open => !open)}><Users size={17} /> LinkedIn Leads<ChevronDown size={15} className={`navChevron ${leadsNavOpen ? 'open' : ''}`} /></button>
+        {leadsNavOpen && <div className="navSub">{brands.map(b => <button type="button" key={b.id} className={`nav ${tab === 'linkedin-leads' && linkedInBrand === b.id ? 'active' : ''}`} onClick={() => { setLinkedInBrand(b.id); setTab('linkedin-leads') }}>Leads for {b.label}</button>)}</div>}
+        <button type="button" className={`nav navParent ${tab === 'linkedin-report' ? 'current' : ''}`} aria-expanded={reportNavOpen} onClick={() => setReportNavOpen(open => !open)}><PieChartIcon size={17} /> LinkedIn Report<ChevronDown size={15} className={`navChevron ${reportNavOpen ? 'open' : ''}`} /></button>
+        {reportNavOpen && <div className="navSub">{brands.map(b => <button type="button" key={b.id} className={`nav ${tab === 'linkedin-report' && linkedInBrand === b.id ? 'active' : ''}`} onClick={() => { setLinkedInBrand(b.id); setTab('linkedin-report') }}>Report for {b.label}</button>)}</div>}
       </>}
       <div className="sidebarBottom">
         <div className="safe"><ShieldCheck size={17} /><div><b>{user.name}{isAdmin ? ' · Admin' : ''}</b><small>{user.email}</small></div></div>
@@ -751,9 +769,9 @@ export default function App() {
       </div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : isLinkedInTab(tab) ? 'LINKEDIN LEADS' : 'WEBSITE LEADS'}</span><h1>{pageTitle(tab, isAdmin)}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && !isLinkedInTab(tab) && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}{!isAdmin && isLinkedInTab(tab) && <button className="primary" onClick={() => setShowLinkedInForm(true)}><Plus size={17} /> New LinkedIn campaign</button>}</div></header>
+      <header className="topbar"><div><span className="eyebrow">{isAdmin ? 'ADMINISTRATION' : isLinkedInTab(tab) ? 'LINKEDIN LEADS' : 'WEBSITE LEADS'}</span><h1>{pageTitle(tab, isAdmin, linkedInBrand)}</h1></div><div className="topActions"><span className={`statusDot ${health?.mongodb === 'connected' ? 'ok' : 'bad'}`}></span><span className="connection">{health?.mongodb === 'connected' ? 'MongoDB connected' : 'MongoDB unavailable'}</span><button className="iconBtn" onClick={load} title="Refresh"><RefreshCw size={17} /></button>{!isAdmin && !isLinkedInTab(tab) && <button className="primary" onClick={() => setShowForm(true)}><Plus size={17} /> New campaign</button>}{!isAdmin && isLinkedInTab(tab) && <button className="primary" onClick={() => setShowLinkedInForm(true)}><Plus size={17} /> New LinkedIn campaign</button>}</div></header>
       {error && <div className="error">{error}</div>}
-      {isAdmin ? <AdminDashboard token={token} onUnauthorized={logout} /> : isLinkedInTab(tab) ? <LinkedInWorkspace token={token} tab={tab} showForm={showLinkedInForm} onShowForm={setShowLinkedInForm} onTab={next => setTab(next)} onError={setError} /> : <>
+      {isAdmin ? <AdminDashboard token={token} onUnauthorized={logout} /> : isLinkedInTab(tab) ? <LinkedInWorkspace token={token} tab={tab} brand={linkedInBrand} brands={brands} onBrandAdded={added => setBrands(list => [...list, added])} showForm={showLinkedInForm} onShowForm={setShowLinkedInForm} onTab={next => setTab(next)} onError={setError} /> : <>
       {tab !== 'campaigns' && tab !== 'leads' && <section className="stats"><div className="stat"><span>Campaigns</span><strong>{campaigns.length}</strong><small><LayoutDashboard size={14} /> Your campaigns</small></div><div className="stat"><span>Leads saved</span><strong>{allLeads}</strong><small><Users size={14} /> Across campaigns</small></div><div className="stat"><span>Active campaigns</span><strong>{campaigns.filter(c => ['running', 'queued', 'processing_submissions'].includes(c.status)).length}</strong><small><Activity size={14} /> Processing now</small></div><div className="stat"><span>Provider status</span><strong className="providerValue">{health?.providers?.apify ? 'Apify' : 'Not configured'}</strong><small><Globe2 size={14} /> API credentials</small></div></section>}
       {tab === 'dashboard' ? <section className="panel campaignListPanel">
         <div className="panelHead"><div><h2>Campaigns</h2><p>Only campaigns you created appear here.</p></div><button className="secondary" onClick={load}><RefreshCw size={15} /> Refresh</button></div>

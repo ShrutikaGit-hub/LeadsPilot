@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { CalendarClock, LoaderCircle, Pencil, Trash2 } from 'lucide-react'
-import { formatHour, parseProfileList, profileSlug, type LinkedInCampaign, type LinkedInCampaignEditPayload, type LinkedInConfig } from '../../services/linkedinService'
+import { brandLabel, campaignBrand, formatHour, parseProfileList, profileSlug, type LinkedInCampaign, type LinkedInCampaignEditPayload, type LinkedInConfig } from '../../services/linkedinService'
 import OutreachFields, { outreachDefaults, outreachError, outreachPayload, ToggleRow } from './OutreachFields'
 
 export default function EditCampaignForm({
@@ -57,7 +57,7 @@ export default function EditCampaignForm({
 
   return <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget && !saving) onClose() }}>
     <form className="modal linkedInCampaignModal" onSubmit={submit}>
-      <div className="modalHead"><div><span className="eyebrow">LINKEDIN CAMPAIGN</span><h2>Edit campaign</h2></div><button type="button" className="close" onClick={onClose} disabled={saving}>×</button></div>
+      <div className="modalHead"><div><span className="eyebrow">{brandLabel(campaignBrand(campaign)).toUpperCase()} CAMPAIGN</span><h2>Edit campaign</h2></div><button type="button" className="close" onClick={onClose} disabled={saving}>×</button></div>
       <div className="scheduleNote">
         <CalendarClock size={16} />
         <span>Changes apply from the next run{campaign.schedule_enabled ? <> (daily at <b>{formatHour(campaign.schedule_hour)}</b>)</> : ', once this campaign is resumed'}. Leads already in an email sequence keep their current follow-up days.</span>

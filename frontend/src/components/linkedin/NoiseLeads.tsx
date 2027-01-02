@@ -11,8 +11,8 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
 }
 
-export default function NoiseLeads({ token, campaignId = '', showCampaign = false, onReleased }: {
-  token: string; campaignId?: string; showCampaign?: boolean; onReleased: () => void
+export default function NoiseLeads({ token, campaignId = '', brand = '', showCampaign = false, onReleased }: {
+  token: string; campaignId?: string; brand?: string; showCampaign?: boolean; onReleased: () => void
 }) {
   const [data, setData] = useState<LinkedInLeadPage | null>(null)
   const [page, setPage] = useState(1)
@@ -27,6 +27,7 @@ export default function NoiseLeads({ token, campaignId = '', showCampaign = fals
     let cancelled = false
     const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) })
     if (campaignId) params.set('campaign_id', campaignId)
+    if (brand) params.set('brand', brand)
     if (search.trim()) params.set('q', search.trim())
     setLoading(true)
     linkedinService.noise(token, params)
@@ -38,7 +39,7 @@ export default function NoiseLeads({ token, campaignId = '', showCampaign = fals
       .catch((err: any) => { if (!cancelled) setError(err.message || 'Could not load noise') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [token, campaignId, page, search, reload])
+  }, [token, campaignId, brand, page, search, reload])
 
   async function release(lead: LinkedInLead) {
     const outreach = lead.release_outreach ? ` LeadPilot will then ${lead.release_outreach}.` : ''

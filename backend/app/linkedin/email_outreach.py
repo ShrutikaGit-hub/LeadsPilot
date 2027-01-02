@@ -17,12 +17,13 @@ from ..config import COMPANY_PROFILE_URL, GEMINI_API_KEY, LINKEDIN_FOLLOW_UP_HOU
 from ..db import linkedin_campaigns, linkedin_leads
 from ..default_linkedin_ai_prompt import apply_company_profile_url, email_prompt
 from ..services import EMAIL_RE, crawl_website
+from .brands import brand_info, brand_signature, campaign_brand, custom_link, is_socialchamps
 from .contact_lookup import LOOKUP_SOURCES, fill_and_save_missing_contacts, stored_other_info_email
 from .dedupe import visible
 from .enrichment import SKIP_EMAIL_MARKERS, _public_email
-from .form_tracking import DEFAULT_SENDER, PROFILE_INTRO, SIGN_OFF_RE, strip_signature
+from .form_tracking import DEFAULT_SENDER, SIGN_OFF_RE, strip_signature
 from .outreach import (
-    FINAL_CHECK,
+    final_check,
     _gemini_generate,
     _search_tools,
     companies_match,
@@ -263,7 +264,11 @@ def split_email(raw: str) -> tuple[str, str]:
     return subject[:200], text[match.end():].strip()
 
 
-def with_sign_off(body: str, sender: str = "") -> str:
+def _profile_url(campaign: dict) -> str:
+    return _text(COMPANY_PROFILE_URL) if is_socialchamps(campaign) else custom_link(campaign)
+
+
+def with_sign_off(body: str, sender: str = "", campaign: dict = None) -> str:
     """End the email with 'Best regards,' only. The mailer adds the HTML signature."""
     text = _text(body).replace("\r\n", "\n")
     lines = text.split("\n")
@@ -282,10 +287,11 @@ def with_sign_off(body: str, sender: str = "") -> str:
     if core is None:
         core = strip_signature(text, _text(sender) or DEFAULT_SENDER)
     core = core or text
-    profile = _text(COMPANY_PROFILE_URL)
+    profile = _profile_url(campaign or {})
+    intro = brand_info(campaign)["intro"]
     # Click tracking needs the profile link, so keep it if it sat in the removed signature.
     if profile and profile in text and profile not in core:
-        core = f"{core}\n\n{PROFILE_INTRO}\n{profile}"
+        core = f"{core}\n\n{intro}\n{profile}"
     return f"{core}\n\nBest regards,"
 
 
@@ -305,7 +311,7 @@ def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: s
     saved_subject = _text(lead.get("email_subject"))
     if step <= 1 and previous and saved_subject and lead.get("email_ai_status") in ("generated", "reused"):
         # An earlier attempt wrote this email but could not send it.
-        return saved_subject, with_sign_off(previous, campaign.get("sender_name")), "reused", ""
+        return saved_subject, with_sign_off(previous, campaign.get("sender_name"), campaign), "reused", ""
 
     notes = ""
     if step > 1:
@@ -322,6 +328,8 @@ def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: s
             "\nSubmission history: this message was already sent through the company's contact form. "
             f"Do not repeat its wording:\n{_text(lead.get('generated_message'))}\n"
         )
+    brand = campaign_brand(campaign)
+    profile = _profile_url(campaign)
     prompt = f"""
 Write an outreach email for this LinkedIn lead.
 
@@ -330,10 +338,10 @@ Write an outreach email for this LinkedIn lead.
 Personalize from the post first. Use the website only as supporting context.
 
 Follow these campaign instructions exactly:
-{apply_company_profile_url(email_prompt(campaign.get("email_ai_prompt")), COMPANY_PROFILE_URL)}
-Configured SocialChamps company profile URL: {COMPANY_PROFILE_URL or "(unavailable)"}
+{apply_company_profile_url(email_prompt(campaign.get("email_ai_prompt"), brand, brand_info(campaign)), profile)}
+Configured {brand_info(campaign)["label"]} company profile URL: {profile or "(unavailable)"}
 {notes}
-{FINAL_CHECK}
+{final_check(campaign)}
 - End the email with "Best regards," on its own line. Write nothing after it: no name, title, company, phone, email, or website. The email signature is added automatically. This overrides any conflicting campaign instruction.
 """
     try:
@@ -348,7 +356,7 @@ Configured SocialChamps company profile URL: {COMPANY_PROFILE_URL or "(unavailab
         # Follow-ups keep the first email's subject.
         history = lead.get("email_history") or [{}]
         subject = saved_subject or _text(history[-1].get("subject"))
-    return subject or default_subject, with_sign_off(body[:5000], campaign.get("sender_name")), status, error
+    return subject or default_subject, with_sign_off(body[:5000], campaign.get("sender_name"), campaign), status, error
 
 
 def _email_enabled(campaign: dict) -> bool:
@@ -613,7 +621,8 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
             "PUBLIC_BASE_URL is not set; LinkedIn outreach email for lead %s will be sent without open or click tracking.",
             lead_id,
         )
-    profile_url = _text(COMPANY_PROFILE_URL)
+    profile_url = _profile_url(campaign)
+    signature = {} if is_socialchamps(campaign) else {"signature": brand_signature(campaign)}
     history = list(lead.get("email_history") or [])
     in_reply_to, references = thread_headers(history)
     if step > 1 and not in_reply_to:
@@ -629,7 +638,7 @@ def process_linkedin_lead_email(lead_id: str, campaign_id: str) -> dict:
         message_id = send_linkedin_outreach_email(
             recipient, subject, message, reply_to=_text(campaign.get("sender_email")),
             track_token=track_token, profile_url=profile_url,
-            in_reply_to=in_reply_to, references=references,
+            in_reply_to=in_reply_to, references=references, **signature,
         ) or ""
     except Exception as exc:
         result = {

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import EditCampaignForm from '../../components/linkedin/EditCampaignForm'
 import LinkedInCampaignForm from '../../components/linkedin/LinkedInCampaignForm'
 import ResumeCampaignForm from '../../components/linkedin/ResumeCampaignForm'
-import { formatHour, isDaily, linkedinService, type LeadRelevance, type LinkedInCampaign, type LinkedInCampaignEditPayload, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInOutreachPayload, type LinkedInProfileOption, type LinkedInStats } from '../../services/linkedinService'
+import { brandConfig, brandLabel, campaignBrand, type BrandOption, type CampaignBrand, formatHour, isDaily, linkedinService, type LeadRelevance, type LinkedInCampaign, type LinkedInCampaignEditPayload, type LinkedInCampaignPayload, type LinkedInConfig, type LinkedInLead, type LinkedInOutreachPayload, type LinkedInProfileOption, type LinkedInStats } from '../../services/linkedinService'
 import LinkedInCampaigns from './LinkedInCampaigns'
 import LinkedInDashboard from './LinkedInDashboard'
 import LinkedInLeads from './LinkedInLeads'
@@ -15,6 +15,9 @@ const ACTIVE = ['pending', 'queued', 'running', 'enriching', 'processing_submiss
 export default function LinkedInWorkspace({
   token,
   tab,
+  brand,
+  brands,
+  onBrandAdded,
   showForm,
   onShowForm,
   onTab,
@@ -22,6 +25,9 @@ export default function LinkedInWorkspace({
 }: {
   token: string
   tab: LinkedInTab
+  brand: CampaignBrand
+  brands: BrandOption[]
+  onBrandAdded: (brand: BrandOption) => void
   showForm: boolean
   onShowForm: (value: boolean) => void
   onTab: (tab: LinkedInTab, campaignId?: string) => void
@@ -60,6 +66,28 @@ export default function LinkedInWorkspace({
   const [notice, setNotice] = useState('')
   const pageSize = 200
   const campaignsTab = tab === 'linkedin-campaigns' || tab === 'linkedin-campaign'
+  const brandCampaigns = campaigns.filter(c => campaignBrand(c) === brand)
+  const [shownBrand, setShownBrand] = useState(brand)
+  const latestBrand = useRef(brand)
+  latestBrand.current = brand
+
+  // Reset before rendering so one brand's leads and filters never show under the other.
+  if (shownBrand !== brand) {
+    setShownBrand(brand)
+    setAllLeads([])
+    setAllTotal(0)
+    setPage(1)
+    setSearch('')
+    setCampaignFilter('')
+    setAllProfiles([])
+    setProfileOptions([])
+    setFormStatus('')
+    setEmailStatus('')
+    setRelevance('')
+    setIndustry('')
+    setFromDate('')
+    setToDate('')
+  }
 
   async function loadOverview() {
     try {
@@ -111,6 +139,7 @@ export default function LinkedInWorkspace({
       page_size: String(pageSize),
       sort: 'created_at',
       order: 'desc',
+      brand,
     })
     if (search.trim()) params.set('q', search.trim())
     if (campaignFilter) params.set('campaign_id', campaignFilter)
@@ -123,10 +152,11 @@ export default function LinkedInWorkspace({
     if (toDate) params.set('to_date', toDate)
     try {
       const data = await linkedinService.leads(token, params)
+      if (latestBrand.current !== brand) return
       setAllLeads(data.items)
       setAllTotal(data.total)
     } catch (err: any) {
-      onError(err.message || 'Could not load LinkedIn leads')
+      if (latestBrand.current === brand) onError(err.message || 'Could not load LinkedIn leads')
     }
   }
 
@@ -143,19 +173,19 @@ export default function LinkedInWorkspace({
 
   useEffect(() => {
     if (tab === 'linkedin-leads') loadAllLeads(page)
-  }, [tab, page, search, campaignFilter, allProfiles, formStatus, emailStatus, relevance, industry, fromDate, toDate])
+  }, [tab, brand, page, search, campaignFilter, allProfiles, formStatus, emailStatus, relevance, industry, fromDate, toDate])
 
-  useEffect(() => { setProfileOptions([]) }, [campaignsTab, tab, selectedId, campaignFilter])
+  useEffect(() => { setProfileOptions([]) }, [campaignsTab, tab, brand, selectedId, campaignFilter])
 
   useEffect(() => {
     if (!campaignsTab && tab !== 'linkedin-leads') return
     if (campaignsTab && !selectedId) return
     let cancelled = false
-    linkedinService.profiles(token, campaignsTab ? selectedId : campaignFilter)
+    linkedinService.profiles(token, campaignsTab ? selectedId : campaignFilter, campaignsTab ? '' : brand)
       .then(items => { if (!cancelled) setProfileOptions(items) })
       .catch((err: any) => { if (!cancelled) onError(err.message || 'Could not load LinkedIn profiles') })
     return () => { cancelled = true }
-  }, [token, tab, campaignsTab, selectedId, campaignFilter, campaigns])
+  }, [token, tab, brand, campaignsTab, selectedId, campaignFilter, campaigns])
 
   useEffect(() => {
     const active = campaigns.some(c => ACTIVE.includes(c.status))
@@ -167,7 +197,7 @@ export default function LinkedInWorkspace({
       if (tab === 'linkedin-leads') loadAllLeads(page)
     }, active ? 8000 : 60000)
     return () => window.clearInterval(timer)
-  }, [campaigns, tab, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignEmailStatus, campaignRelevance, campaignIndustry, campaignProfiles, search, campaignFilter, allProfiles, formStatus, emailStatus, relevance, industry, fromDate, toDate])
+  }, [campaigns, tab, brand, page, selectedId, campaignPage, campaignSearch, campaignFormStatus, campaignEmailStatus, campaignRelevance, campaignIndustry, campaignProfiles, search, campaignFilter, allProfiles, formStatus, emailStatus, relevance, industry, fromDate, toDate])
 
   function selectCampaign(id: string) {
     setSelectedId(id)
@@ -191,7 +221,7 @@ export default function LinkedInWorkspace({
     try {
       const data = await linkedinService.createCampaign(token, payload)
       onShowForm(false)
-      setNotice(`LinkedIn campaign created. It will run daily at ${formatHour(config?.daily_run_hour)}.`)
+      setNotice(`${brandLabel(payload.brand)} LinkedIn campaign created. It will run daily at ${formatHour(config?.daily_run_hour)}.`)
       await loadOverview()
       viewCampaign(data.id)
     } catch (err: any) {
@@ -310,7 +340,7 @@ export default function LinkedInWorkspace({
   }
 
   async function exportLeads() {
-    const params = new URLSearchParams()
+    const params = new URLSearchParams({ brand })
     if (search.trim()) params.set('q', search.trim())
     if (campaignFilter) params.set('campaign_id', campaignFilter)
     if (allProfiles.length) params.set('profiles', allProfiles.join(','))
@@ -321,7 +351,7 @@ export default function LinkedInWorkspace({
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
     try {
-      await linkedinService.exportLeads(token, params, 'leadpilot-linkedin-leads.xlsx')
+      await linkedinService.exportLeads(token, params, `leadpilot-${brand}-linkedin-leads.xlsx`)
     } catch (err: any) {
       onError(err.message || 'Excel export failed')
     }
@@ -384,10 +414,12 @@ export default function LinkedInWorkspace({
       onEditCampaign={campaign => setEditingCampaignId(campaign.id)}
       onDelete={deleteCampaign}
     />}
-    {tab === 'linkedin-report' && <LinkedInReportPage token={token} campaigns={campaigns} />}
+    {tab === 'linkedin-report' && <LinkedInReportPage key={brand} token={token} brand={brand} campaigns={brandCampaigns} />}
     {tab === 'linkedin-leads' && <LinkedInLeads
+      key={brand}
       token={token}
-      campaigns={campaigns}
+      brand={brand}
+      campaigns={brandCampaigns}
       leads={allLeads}
       total={allTotal}
       page={page}
@@ -418,18 +450,21 @@ export default function LinkedInWorkspace({
     />}
     {editingCampaign && <EditCampaignForm
       campaign={editingCampaign}
-      config={config}
+      config={brandConfig(config, campaignBrand(editingCampaign), brands)}
       onClose={() => setEditingCampaignId('')}
       onSubmit={payload => editCampaign(editingCampaign.id, payload)}
     />}
     {resumingCampaign && <ResumeCampaignForm
       campaign={resumingCampaign}
-      config={config}
+      config={brandConfig(config, campaignBrand(resumingCampaign), brands)}
       onClose={() => setResumingCampaignId('')}
       onSubmit={payload => resumeCampaign(resumingCampaign, payload)}
     />}
     {showForm && <LinkedInCampaignForm
       config={config}
+      brands={brands}
+      onAddBrand={async payload => { const added = await linkedinService.createBrand(token, payload); onBrandAdded(added); return added }}
+      defaultBrand={tab === 'linkedin-leads' || tab === 'linkedin-report' ? brand : 'socialchamps'}
       loading={creating}
       error={formError}
       onClose={() => onShowForm(false)}

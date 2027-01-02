@@ -1,5 +1,5 @@
 import { Download, Pause, Pencil, Play, RefreshCw, Trash2, Users, XCircle } from 'lucide-react'
-import { campaignProfileLabel, campaignStatus, isDaily, scheduleLabel, type LinkedInCampaign } from '../../services/linkedinService'
+import { brandLabel, campaignBrand, campaignProfileLabel, campaignStatus, isDaily, scheduleLabel, type LinkedInCampaign } from '../../services/linkedinService'
 
 function formatDate(value?: string) {
   if (!value) return '—'
@@ -55,6 +55,7 @@ export default function LinkedInCampaignTable({
               <button type="button" className="campaignNameBtn" title={`Open ${campaign.name}`} onClick={e => { e.stopPropagation(); onOpenCampaign(campaign.id) }}>
                 <b className="truncate">{campaign.name}</b>
               </button>
+              <small className="brandTag">{brandLabel(campaignBrand(campaign))}</small>
               {daily && <small className="scheduleMeta">{scheduleLabel(campaign)}</small>}
               {campaign.error && <small className="errorText truncate" title={campaign.error}>{campaign.error}</small>}
             </td>

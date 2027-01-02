@@ -8,6 +8,8 @@ const TEXT_LINES = 6
 const STATUS_LINES = 3
 // Below this table width the form fill status and detail share one column.
 const SPLIT_FORM_MIN_WIDTH = 1150
+const TABLE_MIN_WIDTH = 900
+const POST_MIN_WIDTH = 150
 
 function parseApiDate(value: string) {
   const text = value.trim()
@@ -207,25 +209,29 @@ export default function LinkedInLeadsTable({ leads, showCampaignMeta = false, on
   }
   const showCommenter = leads.some(lead => lead.daily_campaign)
   const merged = width < SPLIT_FORM_MIN_WIDTH + (showCampaignMeta ? 80 : 0) + (showCommenter ? 80 : 0)
+  // Pixel widths. Short columns stay compact and Post content takes the remaining space.
   const columns: [string, number][] = [
-    ['DATE', 7],
-    ...(showCampaignMeta ? [['CAMPAIGN', 8] as [string, number]] : []),
-    ...(showCommenter ? [['COMMENTED BY', 8] as [string, number]] : []),
-    ['NAME', 8],
-    ['JOB TITLE', 8.5],
-    ['COMPANY', 8],
-    ['CATEGORY', 9],
-    ['POST CONTENT', 12],
-    ['OTHER INFORMATION', 12.5],
-    ...(merged ? [['FORM FILL', 12.5] as [string, number]] : [['FORM FILL', 10], ['FORM FILL DETAIL', 11]] as [string, number][]),
-    ['EMAIL', 12],
-    ['RELEVANCE', 10.5],
+    ['DATE', 66],
+    ...(showCampaignMeta ? [['CAMPAIGN', 80] as [string, number]] : []),
+    ...(showCommenter ? [['COMMENTED BY', 80] as [string, number]] : []),
+    ['NAME', 82],
+    ['JOB TITLE', 92],
+    ['COMPANY', 84],
+    ['CATEGORY', 94],
+    ['POST CONTENT', 0],
+    ['OTHER INFORMATION', 132],
+    ...(merged ? [['FORM FILL', 116] as [string, number]] : [['FORM FILL', 96], ['FORM FILL DETAIL', 120]] as [string, number][]),
+    ['EMAIL', 116],
+    ['RELEVANCE', 92],
   ]
-  const total = columns.reduce((sum, [, weight]) => sum + weight, 0)
+  const fixed = columns.reduce((sum, [, px]) => sum + px, 0)
+  const available = Math.max(width, TABLE_MIN_WIDTH)
+  const scale = Math.min(1, (available - POST_MIN_WIDTH) / fixed)
+  const columnWidth = (px: number) => (px ? px * scale : available - fixed * scale)
   return <>
     <div className="tableWrap" ref={wrapRef}>
       <table className="leadsTable withMeta linkedinFitTable">
-        <colgroup>{columns.map(([name, weight]) => <col key={name} style={{ width: `${(weight / total) * 100}%` }} />)}</colgroup>
+        <colgroup>{columns.map(([name, weight]) => <col key={name} style={{ width: `${(columnWidth(weight) / available) * 100}%` }} />)}</colgroup>
         <thead>
           <tr>{columns.map(([name]) => <th key={name}>{name}</th>)}</tr>
         </thead>

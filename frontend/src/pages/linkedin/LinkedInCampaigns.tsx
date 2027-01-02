@@ -4,7 +4,7 @@ import { Activity, Download, FilterX, Pause, Pencil, Play, RefreshCw, Search, Tr
 import EmailTracking from '../../components/linkedin/EmailTracking'
 import LinkedInLeadsTable from '../../components/linkedin/LinkedInLeadsTable'
 import ProfileFilter from '../../components/linkedin/ProfileFilter'
-import { INDUSTRY_CATEGORIES, campaignProfileLabel as profileLabel, campaignStatus, isDaily, profileSlug, scheduleLabel, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
+import { INDUSTRY_CATEGORIES, brandLabel, campaignBrand, campaignProfileLabel as profileLabel, campaignStatus, isDaily, profileSlug, scheduleLabel, type LeadRelevance, type LinkedInCampaign, type LinkedInLead, type LinkedInProfileOption } from '../../services/linkedinService'
 
 const ACTIVE = ['pending', 'queued', 'running', 'enriching', 'processing_submissions']
 const FORM_STATUS_OPTIONS = [
@@ -107,6 +107,7 @@ export default function LinkedInCampaigns({
       {campaigns.length === 0 ? <div className="empty"><h3>No campaigns yet</h3><p>Create a LinkedIn campaign first.</p></div> : <div className="campaignItems">{campaigns.map(campaign => (
         <button type="button" key={campaign.id} onClick={() => onSelect(campaign.id)} className={`campaignItem ${selectedId === campaign.id ? 'selected' : ''}`}>
           <span className="campaignItemTop"><b>{campaign.name}</b><span className={`pill ${campaignStatus(campaign)}`}>{campaignStatus(campaign)}</span></span>
+          <small className="brandTag">{brandLabel(campaignBrand(campaign))}</small>
           <small>{profileLabel(campaign)}</small>
           {isDaily(campaign) && <small>{scheduleLabel(campaign)}</small>}
           <span className="campaignItemBottom"><span>{campaign.total_comments || 0} leads</span><span>Open campaign →</span></span>
@@ -118,7 +119,7 @@ export default function LinkedInCampaigns({
       <div className="panelHead">
         <div>
           <h2>{selectedCampaign ? `${selectedCampaign.name} · Leads` : 'Campaign leads'}</h2>
-          <p>{selectedCampaign ? `${profileLabel(selectedCampaign)} · ${total} leads` : 'Choose a campaign from the left to view its leads.'}</p>
+          <p>{selectedCampaign ? `${brandLabel(campaignBrand(selectedCampaign))} · ${profileLabel(selectedCampaign)} · ${total} leads` : 'Choose a campaign from the left to view its leads.'}</p>
         </div>
         {selectedCampaign && <div className="campaignActions">
           {selectedCampaign.status === 'failed' && <button className="fancyBtn retry" onClick={() => onRetry(selectedCampaign.id)}>Retry</button>}

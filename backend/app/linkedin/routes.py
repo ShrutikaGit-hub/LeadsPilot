@@ -24,7 +24,14 @@ from ..config import (
     LINKEDIN_MAX_COMMENTS,
     LINKEDIN_MAX_PROFILES,
 )
-from ..default_linkedin_ai_prompt import DEFAULT_EMAIL_AI_PROMPT, DEFAULT_LINKEDIN_AI_PROMPT, email_prompt, form_prompt
+from ..default_linkedin_ai_prompt import (
+    DEFAULT_EMAIL_AI_PROMPT,
+    DEFAULT_LINKEDIN_AI_PROMPT,
+    DEFAULT_SOCIOCREATOR_EMAIL_PROMPT,
+    DEFAULT_SOCIOCREATOR_FORM_PROMPT,
+    email_prompt,
+    form_prompt,
+)
 from ..db import linkedin_campaigns, linkedin_leads
 from ..email_tracking import clean_tracking, is_bounced, tracking_report
 from . import form_tracking
@@ -39,6 +46,10 @@ from ..providers.linkedin_actors import (
 )
 from ..providers.linkedin_apify import abort_run
 from . import noise
+from .brands import (
+    BRANDS, SOCIALCHAMPS, SOCIOCREATOR, BrandId, add_custom_brand, brand_info, campaign_brand, campaign_filter,
+    custom_info, find_custom_brand, is_custom, lead_filter, list_custom_brands,
+)
 from .dedupe import NOISE_ONLY, refresh_campaign_stats, visible
 from .report import build_report
 from .normalize import clean_phone
@@ -82,6 +93,7 @@ def _display_form_status(status) -> str:
 
 class LinkedInCampaignIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
+    brand: BrandId = SOCIALCHAMPS
     target_profile_urls: list[str] = Field(default_factory=list, max_length=1000)
     target_profile_url: Optional[str] = Field(default=None, max_length=400)
     timezone: Optional[str] = Field(default="", max_length=64)
@@ -127,6 +139,17 @@ class LinkedInCampaignEditIn(LinkedInOutreachIn):
     name: str = Field(min_length=2, max_length=100)
     target_profile_urls: list[str] = Field(min_length=1, max_length=1000)
     enrich_contacts: Optional[bool] = None
+
+
+class LinkedInBrandIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    website: str = Field(min_length=4, max_length=240)
+    description: str = Field(min_length=10, max_length=5000)
+
+
+def _brand_view(brand: str, info: dict) -> dict:
+    return {"id": brand, "label": info["label"], "website": info["website"],
+            "ai_prompt": form_prompt("", brand, info), "email_ai_prompt": email_prompt("", brand, info)}
 
 
 class LinkedInRelevanceIn(BaseModel):
@@ -206,10 +229,13 @@ def _require_campaign(campaign_id: str):
 def _campaign_view(campaign: dict) -> dict:
     """Show saved edits right away, flagged until the next run applies them."""
     view = serialize(with_pending_settings(campaign))
+    brand = campaign_brand(campaign)
     return {
         **view,
-        "ai_prompt": form_prompt(view.get("ai_prompt")),
-        "email_ai_prompt": email_prompt(view.get("email_ai_prompt")),
+        "brand": brand,
+        "brand_label": brand_info(campaign)["label"],
+        "ai_prompt": form_prompt(view.get("ai_prompt"), brand, brand_info(campaign)),
+        "email_ai_prompt": email_prompt(view.get("email_ai_prompt"), brand, brand_info(campaign)),
         "pending_changes": bool(campaign.get("pending_settings")),
     }
 
@@ -247,6 +273,14 @@ def _parse_day(value: Optional[str], end: bool = False):
     return day + timedelta(days=1) if end else day
 
 
+def _scope(query: dict, brand: Optional[str]) -> dict:
+    """Limit a lead query to one brand. No brand means every campaign."""
+    scope = lead_filter(brand, linkedin_campaigns) if brand else {}
+    if scope:
+        query["$and"] = list(query.get("$and") or []) + [scope]
+    return query
+
+
 def _lead_query(
     campaign_id: Optional[str] = None,
     q: Optional[str] = None,
@@ -258,8 +292,9 @@ def _lead_query(
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
     email_status: Optional[str] = None,
+    brand: Optional[str] = None,
 ):
-    query: dict = visible()
+    query: dict = _scope(visible(), brand)
     if relevance == "unmarked":
         query["relevance"] = {"$in": [None, ""]}
     elif relevance:
@@ -515,8 +550,28 @@ def linkedin_config(user=Depends(get_current_user)):
         "email_max_sends": len(FOLLOW_UP_INTERVAL_DAYS) + 1,
         "default_ai_prompt": DEFAULT_LINKEDIN_AI_PROMPT,
         "default_email_ai_prompt": DEFAULT_EMAIL_AI_PROMPT,
+        "brand_prompts": {
+            SOCIALCHAMPS: {"ai_prompt": DEFAULT_LINKEDIN_AI_PROMPT, "email_ai_prompt": DEFAULT_EMAIL_AI_PROMPT},
+            SOCIOCREATOR: {"ai_prompt": DEFAULT_SOCIOCREATOR_FORM_PROMPT, "email_ai_prompt": DEFAULT_SOCIOCREATOR_EMAIL_PROMPT},
+        },
         "industry_categories": category_options(),
     }
+
+
+@router.get("/brands")
+def list_brands(user=Depends(get_current_user)):
+    return [_brand_view(key, info) for key, info in BRANDS.items()] + [
+        _brand_view(doc["_id"], custom_info(doc)) for doc in list_custom_brands()
+    ]
+
+
+@router.post("/brands")
+def create_brand(payload: LinkedInBrandIn, user=Depends(get_current_user)):
+    try:
+        doc = add_custom_brand(payload.name, payload.website, payload.description, str(user["_id"]))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _brand_view(doc["_id"], custom_info(doc))
 
 
 @router.get("/stats")
@@ -552,7 +607,13 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
     if len(profile_urls) > LINKEDIN_MAX_PROFILES:
         raise HTTPException(400, f"A campaign can include up to {LINKEDIN_MAX_PROFILES} LinkedIn profiles.")
     form_fill_enabled = bool(payload.form_fill_enabled)
-    ai_prompt = form_prompt(payload.ai_prompt)
+    custom = {}
+    if is_custom(payload.brand):
+        saved_brand = find_custom_brand(payload.brand)
+        if not saved_brand:
+            raise HTTPException(400, "Choose a valid brand for this campaign.")
+        custom = {"brand_info": custom_info(saved_brand)}
+    ai_prompt = form_prompt(payload.ai_prompt, payload.brand, custom.get("brand_info"))
     email_fallback_enabled = bool(payload.email_fallback_enabled)
     if form_fill_enabled:
         if not payload.authorized_outreach:
@@ -602,6 +663,8 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
         "user_id": str(user["_id"]),
         "name": name,
         "campaign_name": name,
+        "brand": payload.brand,
+        **custom,
         "target_profile_url": profile_urls[0],
         "target_profile_urls": profile_urls,
         "target_profile_name": "",
@@ -630,7 +693,7 @@ def create_campaign(payload: LinkedInCampaignIn, user=Depends(get_current_user))
         "message_subject": (payload.message_subject or "Business enquiry").strip(),
         "message_template": payload.message_template,
         "ai_prompt": ai_prompt if form_fill_enabled else "",
-        "email_ai_prompt": email_prompt(payload.email_ai_prompt) if email_fallback_enabled else "",
+        "email_ai_prompt": email_prompt(payload.email_ai_prompt, payload.brand, custom.get("brand_info")) if email_fallback_enabled else "",
         "submission_total": 0,
         "submission_completed": 0,
         "status": "scheduled",
@@ -737,8 +800,8 @@ def _outreach_settings(campaign: dict, payload: LinkedInOutreachIn) -> dict:
     sender_website = _resume_text(payload.sender_website, campaign.get("sender_website"))
     message_subject = _resume_text(payload.message_subject, campaign.get("message_subject"), "Business enquiry")
     message_template = payload.message_template if payload.message_template is not None else (campaign.get("message_template") or "")
-    ai_prompt = form_prompt(_resume_text(payload.ai_prompt, campaign.get("ai_prompt")))
-    email_ai_prompt = email_prompt(_resume_text(payload.email_ai_prompt, campaign.get("email_ai_prompt")))
+    ai_prompt = form_prompt(_resume_text(payload.ai_prompt, campaign.get("ai_prompt")), campaign_brand(campaign), brand_info(campaign))
+    email_ai_prompt = email_prompt(_resume_text(payload.email_ai_prompt, campaign.get("email_ai_prompt")), campaign_brand(campaign), brand_info(campaign))
     if form_fill_enabled:
         if not authorized_outreach:
             raise HTTPException(400, "Confirm that you are authorized to contact these companies through their websites.")
@@ -863,16 +926,16 @@ def edit_campaign(campaign_id: str, payload: LinkedInCampaignEditIn, user=Depend
     return {"id": str(campaign["_id"]), "message": "Campaign saved. Changes apply from the next run."}
 
 @router.get("/profiles")
-def list_profiles(campaign_id: Optional[str] = None, user=Depends(get_current_user)):
+def list_profiles(campaign_id: Optional[str] = None, brand: Optional[BrandId] = None, user=Depends(get_current_user)):
     """Profiles that can be used to filter leads, keyed by LinkedIn slug."""
     if campaign_id:
         campaign_docs = [_require_campaign(campaign_id)]
         match = {"campaign_id": {"$in": _id_candidates(campaign_id)}}
     else:
         campaign_docs = list(linkedin_campaigns.find(
-            {}, {"target_profile_url": 1, "target_profile_urls": 1, "target_profile_name": 1}
+            campaign_filter(brand) if brand else {}, {"target_profile_url": 1, "target_profile_urls": 1, "target_profile_name": 1}
         ))
-        match = {}
+        match = _scope({}, brand)
     profiles: dict = {}
     for campaign in campaign_docs:
         urls = _campaign_profiles(campaign)
@@ -956,8 +1019,8 @@ def _combined_tracking(query: dict, with_names: bool) -> dict:
 
 
 @router.get("/tracking")
-def linkedin_tracking(campaign_id: Optional[str] = None, user=Depends(get_current_user)):
-    query = _lead_query(campaign_id) if campaign_id else visible()
+def linkedin_tracking(campaign_id: Optional[str] = None, brand: Optional[BrandId] = None, user=Depends(get_current_user)):
+    query = _lead_query(campaign_id, brand=brand)
     return _combined_tracking(query, True)
 
 
@@ -973,9 +1036,10 @@ def linkedin_report(
     campaign_ids: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
+    brand: Optional[BrandId] = None,
     user=Depends(get_current_user),
 ):
-    query = _lead_query(from_date=from_date, to_date=to_date)
+    query = _lead_query(from_date=from_date, to_date=to_date, brand=brand)
     wanted = [x.strip() for x in (campaign_ids or "").split(",") if x.strip()]
     if wanted:
         query["campaign_id"] = {"$in": [c for x in wanted for c in _id_candidates(x)]}
@@ -1015,13 +1079,14 @@ def list_leads(
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
     email_status: Optional[str] = None,
+    brand: Optional[BrandId] = None,
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     user=Depends(get_current_user),
 ):
     query = _lead_query(
         campaign_id, q, enrichment_status, form_submit_status, from_date, to_date,
-        profiles, relevance, industry, email_status,
+        profiles, relevance, industry, email_status, brand,
     )
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
@@ -1047,11 +1112,12 @@ def export_leads(
     relevance: Optional[str] = None,
     industry: Optional[str] = None,
     email_status: Optional[str] = None,
+    brand: Optional[BrandId] = None,
     user=Depends(get_current_user),
 ):
     query = _lead_query(
         campaign_id, q, enrichment_status, form_submit_status, from_date, to_date,
-        profiles, relevance, industry, email_status,
+        profiles, relevance, industry, email_status, brand,
     )
     campaign_docs = list(linkedin_campaigns.find({}, {"name": 1, "schedule": 1}))
     campaign_map = {str(item["_id"]): item for item in campaign_docs}
@@ -1065,9 +1131,10 @@ def list_noise(
     page_size: int = Query(default=50, ge=1, le=200),
     campaign_id: Optional[str] = None,
     q: Optional[str] = None,
+    brand: Optional[BrandId] = None,
     user=Depends(get_current_user),
 ):
-    query = {**_lead_query(campaign_id, q), **NOISE_ONLY}
+    query = {**_lead_query(campaign_id, q, brand=brand), **NOISE_ONLY}
     campaign_map = {str(c["_id"]): c for c in linkedin_campaigns.find({}, {
         "name": 1, "schedule": 1, "schedule_enabled": 1, "status": 1, "cancel_requested": 1,
         "form_fill_enabled": 1, "authorized_outreach": 1,

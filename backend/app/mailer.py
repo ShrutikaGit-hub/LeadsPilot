@@ -171,7 +171,9 @@ def send_linkedin_outreach_email(
     profile_url: str = "",
     in_reply_to: str = "",
     references: str = "",
+    signature: str = "",
 ) -> str:
+    """Send an outreach email. A custom plain signature replaces the SocialChamps one."""
     if not smtp_configured():
         raise RuntimeError("SMTP is not configured.")
     from .email_tracking import (
@@ -195,10 +197,14 @@ def send_linkedin_outreach_email(
       <p style="margin:0 0 16px">{escaped}</p>
     </div>
     """
+    if signature:
+        text_body = f"{text_body.rstrip()}\n\n{signature}"
+        lines = "<br>\n".join(html_escape(line) for line in signature.split("\n"))
+        html += f'<div style="font-family:Arial,sans-serif;color:#1f2933;line-height:1.5">{lines}</div>'
     domain = (SMTP_FROM or "").rsplit("@", 1)[-1] or "localhost"
     message_id = make_msgid(domain=domain)
     return send_email(
-        to, subject, text_body, html, reply_to=reply_to, attach_signature=True,
+        to, subject, text_body, html, reply_to=reply_to, attach_signature=not signature,
         tracking_html=tracking_html, message_id=message_id,
         in_reply_to=in_reply_to, references=references,
     )

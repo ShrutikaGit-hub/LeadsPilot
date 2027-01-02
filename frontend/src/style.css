@@ -2427,8 +2427,6 @@ footer { justify-content: center; padding: 14px 3px; }
 
 /* LinkedIn leads: fit every column on screen and keep rows a similar height. */
 @media (max-width: 1680px) and (min-width: 1280px) {
-    .shell:has(.linkedinLeadsPanel) .sidebar { width: 205px; padding-left: 10px; padding-right: 10px; }
-    .shell:has(.linkedinLeadsPanel) .sidebar .safe small { overflow-wrap: anywhere; }
     .main:has(.linkedinLeadsPanel) { padding-left: 10px; padding-right: 10px; }
     .linkedinCampaignWorkspace .campaignItem { padding: 12px; }
     .linkedinCampaignWorkspace .campaignItem:hover { padding-left: 15px; }
@@ -2444,10 +2442,27 @@ footer { justify-content: center; padding: 14px 3px; }
 .linkedinFitTable .readMoreBtn { padding-top: 2px; line-height: 16px; }
 .linkedinFitTable .otherInfo { gap: 5px; line-height: 16px; }
 .linkedinFitTable .mergedStatusCell { gap: 4px; }
-.linkedinFitTable .aiMessageBtn { padding: 4px 7px; font-size: 10.5px; line-height: 14px; border-radius: 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.linkedinFitTable .aiMessageBtn { padding: 4px 6px; font-size: 10.5px; line-height: 14px; border-radius: 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .linkedinFitTable .noMessage { font-size: 10.5px; line-height: 22px; white-space: nowrap; }
 .linkedinFitTable .pill { display: block; max-width: 100%; padding: 3px 8px; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .linkedinLeadsPanel .linkedinFitTable .relevanceCell { width: 100%; max-width: 110px; }
 .linkedinLeadsPanel .linkedinFitTable .relevanceBtn { padding: 5px 6px; gap: 3px; font-size: 9.5px; }
 .linkedinFitTable .relevanceBtn svg { flex: none; width: 11px; }
 .linkedinFitTable .commenters { line-height: 15px; }
+
+/* Sidebar submenus for each campaign brand. */
+.sidebar { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(143, 209, 179, .35) transparent; }
+.sidebar .safe small { overflow-wrap: anywhere; }
+.newBrandFields { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid #d5e6dd; border-radius: 10px; background: #f7fbf9; }
+.newBrandFields .campaignActions { display: flex; gap: 8px; }
+.sidebar > * { flex-shrink: 0; }
+.navParent.current { color: #fff; }
+.navChevron { margin-left: auto; flex-shrink: 0; transform: rotate(-90deg); transition: transform .18s; }
+.navChevron.open { transform: none; }
+.navSub { display: flex; flex-direction: column; margin: 0 0 6px 20px; padding-left: 8px; border-left: 1px solid rgba(143, 209, 179, .3); }
+.navSub .nav { padding: 8px 10px; font-size: 12.5px; margin-bottom: 2px; overflow-wrap: anywhere; }
+.brandTag, .campaignItem .brandTag { display: block; color: #147a54; font-weight: 700; font-size: 11px; margin-top: 3px; }
+@media (max-width: 650px) {
+    .navParent.current { display: flex; }
+    .navChevron, .navSub { display: none; }
+}

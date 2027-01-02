@@ -13,6 +13,7 @@ import string
 from datetime import datetime, timezone
 
 from .. import config
+from .brands import BRANDS, SOCIALCHAMPS, brand_info, custom_link, is_socialchamps
 from ..db import linkedin_leads
 from ..email_tracking import BOT_AGENT_RE, _rate, _stamp, _too_soon, clean_token, click_tracking_url, is_http_url
 
@@ -77,33 +78,35 @@ def strip_signature(message: str, sender: str = "") -> str:
     return "\n".join(lines[:cut]).strip()
 
 
-def compose(body: str, sender: str = "", link: str = "") -> str:
-    signature = "\n".join(["Best regards,", (sender or "").strip() or DEFAULT_SENDER, COMPANY, WEBSITE])
-    profile = f"{PROFILE_INTRO}\n{link}" if link else ""
+def compose(body: str, sender: str = "", link: str = "", brand: str = SOCIALCHAMPS) -> str:
+    info = brand if isinstance(brand, dict) else BRANDS[brand]
+    signature = "\n".join(["Best regards,", (sender or "").strip() or DEFAULT_SENDER, info["company"], info["website"]])
+    profile = f"{info['intro']}\n{link}" if link else ""
     return "\n\n".join(part for part in (body.strip(), profile, signature) if part)
 
 
-def fit_message(body: str, sender: str, link: str, limit: int) -> tuple[str, bool]:
+def fit_message(body: str, sender: str, link: str, limit: int, brand: str = SOCIALCHAMPS) -> tuple[str, bool]:
     """Shorten the body to fit a field limit. Returns the text and whether the link survived."""
-    full = compose(body, sender, link)
+    full = compose(body, sender, link, brand)
     if limit <= 0 or len(full) <= limit:
         return full, bool(link)
     for candidate in ([link, ""] if link else [""]):
-        room = limit - len(compose("", sender, candidate)) - 2
+        room = limit - len(compose("", sender, candidate, brand)) - 2
         if room < min(MIN_BODY, len(body)):
             continue
         short = body
         if len(short) > room:
             short = short[:room - 3]
             short = (short.rsplit(None, 1)[0] if " " in short else short).rstrip(" .,;:-") + "..."
-        return compose(short, sender, candidate), bool(candidate)
-    return compose(body, sender)[:limit], False
+        return compose(short, sender, candidate, brand), bool(candidate)
+    return compose(body, sender, "", brand)[:limit], False
 
 
 def prepare_form_message(lead: dict, campaign: dict, message: str) -> dict:
     """Build the stored and submitted versions of a message, saving the token first."""
     sender = str(campaign.get("sender_name") or "").strip()
-    profile = str(config.COMPANY_PROFILE_URL or "").strip()
+    brand = brand_info(campaign)
+    profile = str(config.COMPANY_PROFILE_URL or "").strip() if is_socialchamps(campaign) else custom_link(campaign)
     profile = profile if is_http_url(profile) else ""
     body = strip_signature(message, sender) or (message or "").strip()
     inline = bool(profile) and profile in body
@@ -132,14 +135,14 @@ def prepare_form_message(lead: dict, campaign: dict, message: str) -> dict:
     state = {"tracked": bool(link)}
 
     def fit(limit: int) -> str:
-        text, kept = fit_message(sent_body, sender, sent_link, limit)
+        text, kept = fit_message(sent_body, sender, sent_link, limit, brand)
         if link:
             state["tracked"] = (link in text) if inline else kept
         return text
 
     return {
-        "stored": compose(body, sender, appended),
-        "submitted": compose(sent_body, sender, sent_link),
+        "stored": compose(body, sender, appended, brand),
+        "submitted": compose(sent_body, sender, sent_link, brand),
         "fit": fit,
         "state": state,
     }

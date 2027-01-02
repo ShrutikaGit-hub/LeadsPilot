@@ -92,7 +92,7 @@ function FormTracking({ report, delay, showCampaign, loading, error, onRefresh }
   </>
 }
 
-export default function EmailTracking({ token, campaignId = '', showCampaign = false }: { token: string; campaignId?: string; showCampaign?: boolean }) {
+export default function EmailTracking({ token, campaignId = '', brand = '', showCampaign = false }: { token: string; campaignId?: string; brand?: string; showCampaign?: boolean }) {
   const [report, setReport] = useState<TrackingReport | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -105,14 +105,14 @@ export default function EmailTracking({ token, campaignId = '', showCampaign = f
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await linkedinService.tracking(token, campaignId)
+      const data = await linkedinService.tracking(token, campaignId, brand)
       if (alive.current) { setReport(data); setError('') }
     } catch (err: any) {
       if (alive.current) setError(err.message || 'Could not load email tracking')
     } finally {
       if (alive.current) setLoading(false)
     }
-  }, [token, campaignId])
+  }, [token, campaignId, brand])
 
   useEffect(() => {
     alive.current = true

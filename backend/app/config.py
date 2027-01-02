@@ -141,6 +141,8 @@ IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "") or SMTP_PASSWORD
 IMAP_FOLDER = _env_str("IMAP_FOLDER", "INBOX") or "INBOX"
 # Public SocialChamps company profile link included in outreach emails. Leave blank to omit it.
 COMPANY_PROFILE_URL = _env_str("COMPANY_PROFILE_URL")
+# Link included and tracked in SocioCreator outreach. Defaults to the SocioCreator website.
+SOCIOCREATOR_PROFILE_URL = _env_str("SOCIOCREATOR_PROFILE_URL", "https://sociocreator.com/")
 # Public HTTPS origin of this backend, used in email open and click tracking links.
 # Example: https://leadpilot.example.com  Recipients must be able to reach this URL.
 PUBLIC_BASE_URL = _env_str("PUBLIC_BASE_URL").rstrip("/")

@@ -270,6 +270,66 @@ Please implement the above LinkedIn and Email prompts with the following guideli
 - Test the prompts against different LinkedIn post categories before enabling automated sending.
 """
 
+SOCIOCREATOR_INSTRUCTIONS = """
+Prompt Implementation Instructions
+- The LinkedIn post must be the primary source for personalisation. Reference actual details from the post.
+- SocioCreator must remain the only brand identity in the message.
+- Do not invent statistics, client references, features, pricing or business results.
+- Return only a ready-to-send message in the format specified above.
+"""
+
+_SOCIOCREATOR_CONTEXT = """
+STEP 1: UNDERSTAND THE POST AND RECIPIENT
+Read the complete LinkedIn post and identify what the person or company is looking for.
+Reference one or two specific details from the post so the recipient recognises that it has been read.
+Use the recipient's designation, company, industry and website only as supporting context.
+If the post refers to another company or client, do not confuse it with the recipient's own company.
+Do not invent information or make unsupported assumptions.
+
+STEP 2: POSITION SOCIOCREATOR
+SocioCreator is an influencer marketing platform supporting influencer discovery and campaign management.
+Website: https://sociocreator.com/
+Connect influencer discovery or campaign management to the post only where it is genuinely relevant.
+If the post is not about influencer marketing, keep the introduction brief and do not force a connection.
+Do not claim features, statistics, clients or results that are not stated here.
+"""
+
+DEFAULT_SOCIOCREATOR_FORM_PROMPT = """
+You are a business development professional representing SocioCreator.
+Generate a personalised message that starts a relevant conversation about influencer marketing.
+""" + _SOCIOCREATOR_CONTEXT + """
+STEP 3: WRITING GUIDELINES
+Target 70-110 words.
+Use natural, conversational and professional language.
+Avoid generic sales pitches and AI-sounding language.
+Do not imply an existing relationship or invent personal interactions.
+End with one simple, low-pressure invitation to share more or have a short introductory discussion.
+
+OUTPUT:
+Return ONLY the final message. No subject line, explanations or alternative versions.
+""" + SOCIOCREATOR_INSTRUCTIONS
+
+DEFAULT_SOCIOCREATOR_EMAIL_PROMPT = """
+You are a business development professional representing SocioCreator.
+Generate a personalised B2B outreach email that starts a relevant conversation about influencer marketing.
+""" + _SOCIOCREATOR_CONTEXT + """
+STEP 3: WRITING GUIDELINES
+Target 90-140 words.
+Write a relevant subject line and keep paragraphs short.
+Use natural, confident and professional language.
+Avoid generic sales pitches and AI-sounding language.
+Do not imply an existing relationship or invent personal interactions.
+Introduce this link once, naturally, towards the end of the email: {{company_profile_url}}
+Use that exact URL. Do not add other links or describe it as an attachment. If no URL is given, omit the sentence.
+End with one simple, low-pressure invitation to share more or have a short introductory discussion.
+End the email with "Best regards," only. The email signature is added automatically.
+
+OUTPUT:
+Return ONLY the final email in the following format:
+Subject: [Personalised subject line]
+[Email body]
+""" + SOCIOCREATOR_INSTRUCTIONS
+
 # Campaigns save a copy of the default prompt. These are earlier defaults, so
 # campaigns that never customised the prompt move to the current one.
 _OLD_FORM_PROMPT_HASHES = {
@@ -308,17 +368,52 @@ def apply_company_profile_url(prompt: str, url: str = "") -> str:
     )
 
 
-def form_prompt(saved) -> str:
+def _sociocreator_prompt(text: str, default: str, other_default: str, rules: str = SOCIOCREATOR_INSTRUCTIONS) -> str:
+    # A SocialChamps default must never be sent for another brand's campaign.
+    if not text or _prompt_digest(text) in {*_OLD_FORM_PROMPT_HASHES, *_OLD_EMAIL_PROMPT_HASHES, _prompt_digest(other_default)}:
+        return default
+    if IMPLEMENTATION_HEADER in text:
+        return text
+    return f"{text}\n\n{rules.strip()}"
+
+
+def _custom_prompt(text: str, info: dict, email: bool) -> str:
+    name = info.get("label") or ""
+    context = _SOCIOCREATOR_CONTEXT.split("STEP 2:")[0]
+    context += (
+        f"STEP 2: POSITION {name.upper()}\n{info.get('description') or ''}\nWebsite: {info.get('website') or ''}\n"
+        f"Connect what {name} offers to the post only where it is genuinely relevant.\n"
+        "If the post is unrelated, keep the introduction brief and do not force a connection.\n"
+        "Do not claim features, statistics, clients or results that are not stated here.\n"
+    )
+    source = DEFAULT_SOCIOCREATOR_EMAIL_PROMPT if email else DEFAULT_SOCIOCREATOR_FORM_PROMPT
+    head, tail = source.split(_SOCIOCREATOR_CONTEXT)
+    head = head.replace("about influencer marketing", "with the recipient").replace("SocioCreator", name)
+    tail = tail.replace("SocioCreator", name)
+    rules = SOCIOCREATOR_INSTRUCTIONS.replace("SocioCreator", name)
+    return _sociocreator_prompt(text, head + context + tail,
+                                DEFAULT_EMAIL_AI_PROMPT if email else DEFAULT_LINKEDIN_AI_PROMPT, rules)
+
+
+def form_prompt(saved, brand: str = "", info: dict = None) -> str:
     """Return the campaign's contact-form prompt, or the current default."""
     text = str(saved or "").strip()
+    if (brand or "").startswith("custom-"):
+        return _custom_prompt(text, info or {}, False)
+    if brand == "sociocreator":
+        return _sociocreator_prompt(text, DEFAULT_SOCIOCREATOR_FORM_PROMPT, DEFAULT_LINKEDIN_AI_PROMPT)
     if not text or _prompt_digest(text) in _OLD_FORM_PROMPT_HASHES:
         return DEFAULT_LINKEDIN_AI_PROMPT
     return with_implementation_instructions(text)
 
 
-def email_prompt(saved) -> str:
+def email_prompt(saved, brand: str = "", info: dict = None) -> str:
     """Return the campaign's email prompt, or the current default."""
     text = str(saved or "").strip()
+    if (brand or "").startswith("custom-"):
+        return _custom_prompt(text, info or {}, True)
+    if brand == "sociocreator":
+        return _sociocreator_prompt(text, DEFAULT_SOCIOCREATOR_EMAIL_PROMPT, DEFAULT_EMAIL_AI_PROMPT)
     if not text or _prompt_digest(text) in _OLD_EMAIL_PROMPT_HASHES:
         return DEFAULT_EMAIL_AI_PROMPT
     return with_implementation_instructions(text)

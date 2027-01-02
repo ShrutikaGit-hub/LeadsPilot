@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, FileCheck2, Mail, MailX, RefreshCw, Target, Users } from 'lucide-react'
 import ReportChart, { CheckboxMultiSelect, type LeadReport } from '../../components/ReportChart'
-import { emailSourceLabel, linkedinService, type LinkedInCampaign, type LinkedInReport } from '../../services/linkedinService'
+import { brandLabel, emailSourceLabel, type CampaignBrand, linkedinService, type LinkedInCampaign, type LinkedInReport } from '../../services/linkedinService'
 
 const TREND = [
   { key: 'leads', label: 'Leads collected', color: '#3269a8' },
@@ -28,7 +28,7 @@ function csvCell(value: string | number) {
   return `"${text.replace(/"/g, '""')}"`
 }
 
-function exportCsv(report: LinkedInReport) {
+function exportCsv(report: LinkedInReport, brand: CampaignBrand) {
   const rows: (string | number)[][] = [['Group', 'Name', 'Leads', 'Forms filled', 'Emailed', 'Bounced', 'Tracked delivered', 'Opened', 'Open rate %', 'Profile clicked']]
   for (const group of GROUPS) {
     for (const r of report[group.key]) rows.push([group.label, r.name, r.leads, r.forms, r.emailed, r.bounced, r.tracked, r.opened, r.open_rate, r.clicked])
@@ -36,12 +36,12 @@ function exportCsv(report: LinkedInReport) {
   const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = 'leadpilot-linkedin-report.csv'
+  link.download = `leadpilot-${brand}-linkedin-report.csv`
   link.click()
   URL.revokeObjectURL(url)
 }
 
-export default function LinkedInReportPage({ token, campaigns }: { token: string; campaigns: LinkedInCampaign[] }) {
+export default function LinkedInReportPage({ token, brand, campaigns }: { token: string; brand: CampaignBrand; campaigns: LinkedInCampaign[] }) {
   const [report, setReport] = useState<LinkedInReport | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -52,7 +52,7 @@ export default function LinkedInReportPage({ token, campaigns }: { token: string
 
   useEffect(() => {
     let cancelled = false
-    const params = new URLSearchParams()
+    const params = new URLSearchParams({ brand })
     if (campaignIds.length) params.set('campaign_ids', campaignIds.join(','))
     if (fromDate) params.set('from_date', fromDate)
     if (toDate) params.set('to_date', toDate)
@@ -62,7 +62,7 @@ export default function LinkedInReportPage({ token, campaigns }: { token: string
       .catch((err: any) => { if (!cancelled) setError(err.message || 'Could not load the LinkedIn report') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [token, campaignIds, fromDate, toDate, reload])
+  }, [token, brand, campaignIds, fromDate, toDate, reload])
 
   const active = Boolean(campaignIds.length || fromDate || toDate)
   const filters = <div className="filterBar">
@@ -71,10 +71,10 @@ export default function LinkedInReportPage({ token, campaigns }: { token: string
     <CheckboxMultiSelect options={campaigns.map(c => ({ value: c.id, label: c.name }))} selected={campaignIds} onChange={setCampaignIds} placeholder="All campaigns" />
     <button type="button" className="secondary clearBtn" disabled={!active} title="Clear filters" onClick={() => { setCampaignIds([]); setFromDate(''); setToDate('') }}>Clear</button>
     <button type="button" className="secondary" disabled={loading} onClick={() => setReload(n => n + 1)}><RefreshCw size={14} /> Refresh</button>
-    <button type="button" className="secondary" disabled={!report?.leads} onClick={() => report && exportCsv(report)}><Download size={14} /> Export</button>
+    <button type="button" className="secondary" disabled={!report?.leads} onClick={() => report && exportCsv(report, brand)}><Download size={14} /> Export</button>
   </div>
 
-  const head = <div className="panelHead"><div><h2>Outreach report</h2><p>Email and contact form outcomes across LinkedIn campaigns</p></div>{filters}</div>
+  const head = <div className="panelHead"><div><h2>Outreach report</h2><p>Email and contact form outcomes across {brandLabel(brand)} LinkedIn campaigns</p></div>{filters}</div>
 
   if (!report) {
     return <section className="panel reportPanel">{head}

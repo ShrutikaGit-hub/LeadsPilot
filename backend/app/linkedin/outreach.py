@@ -21,6 +21,7 @@ from ..services import (
     site_key,
     submit_contact_form,
 )
+from .brands import SOCIOCREATOR, brand_info, campaign_brand, is_socialchamps, lead_filter
 from .dedupe import visible
 from .form_tracking import TRACKING_FIELDS, finish_form_message, prepare_form_message
 from .urls import is_linkedin_url
@@ -322,6 +323,7 @@ def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> 
     info = lead.get("lead") or {}
     post = lead.get("post") or {}
     enrichment = lead.get("enrichment") or {}
+    brand = brand_info(campaign)
     details = [
         ("Company to address", company or "(unknown)"),
         ("Company website", website or "(none)"),
@@ -332,8 +334,8 @@ def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> 
         ("Post author profile company", profile_company(lead) or "(unknown)"),
         ("LinkedIn post content", "\n" + (post_content(lead) or "(no post content)")),
         ("Sender name", campaign.get("sender_name") or ""),
-        ("Sender company", "SocialChamps Media Pvt. Ltd."),
-        ("Sender website", "https://socialchamps.com/"),
+        ("Sender company", brand["company"]),
+        ("Sender website", brand["website"]),
         ("Sender email", campaign.get("sender_email") or ""),
         ("Lead relevance", lead.get("relevance") or "unmarked"),
         ("Previous form status", lead.get("form_submit_status") or "not_requested"),
@@ -352,6 +354,22 @@ FINAL_CHECK = """Before returning, check that:
 - SocialChamps Media Pvt. Ltd. is the only brand in the message. Do not mention GoVISIBLE, SocioCreator, or govisible.ai.
 - Use only these company credentials: established 2011, 15+ years, 1,200+ brands across 20+ countries, 80+ professionals, 180+ years of cumulative team experience.
 - It only offers services listed in the campaign instructions. If the post asks for something that is not listed, do not say or imply that the sender provides it. Offer the closest listed service instead."""
+
+SOCIOCREATOR_FINAL_CHECK = """Before returning, check that:
+- The text is plain text with no Markdown. Write links as bare https:// URLs.
+- SocioCreator is the only brand in the message. Do not mention SocialChamps, GoVISIBLE, or govisible.ai.
+- Use only credentials and statistics stated in the campaign instructions. If none are stated, use none.
+- It only offers capabilities listed in the campaign instructions. If the post asks for something that is not listed, do not say or imply that the sender provides it."""
+
+
+def final_check(campaign: dict) -> str:
+    if is_socialchamps(campaign):
+        return FINAL_CHECK
+    if campaign_brand(campaign) == SOCIOCREATOR:
+        return SOCIOCREATOR_FINAL_CHECK
+    return SOCIOCREATOR_FINAL_CHECK.replace(
+        "SocioCreator is the only brand in the message. Do not mention SocialChamps, GoVISIBLE, or govisible.ai.",
+        f"{brand_info(campaign)['label']} is the only brand in the message. Do not mention any other sender brand.")
 
 
 def plain_text(text: str) -> str:
@@ -385,7 +403,7 @@ def generate_linkedin_message(lead: dict, campaign: dict, website: str, company:
     }
     subject = campaign.get("message_subject") or "Business enquiry"
     template = campaign.get("message_template") or ""
-    ai_prompt = form_prompt(campaign.get("ai_prompt"))
+    ai_prompt = form_prompt(campaign.get("ai_prompt"), campaign_brand(campaign), brand_info(campaign))
     author = _text((lead.get("lead") or {}).get("name") or (lead.get("post") or {}).get("author_name"))
     fallback_name = company or author or "your team"
 
@@ -412,7 +430,7 @@ Personalize from the post first. Use the website only as supporting context.
 Follow these campaign instructions exactly:
 {ai_prompt}
 
-{FINAL_CHECK}
+{final_check(campaign)}
 - End with the call to action. Leave out the sign-off, signature, and company profile link; they are added automatically.
 """
     try:
@@ -591,7 +609,7 @@ def _complete_lead(lead_id: str, campaign_id: str, result: dict):
     finalize_form_filling(campaign_id)
 
 
-def find_previous_linkedin_submission(website: str, exclude_id=None) -> Optional[dict]:
+def find_previous_linkedin_submission(website: str, exclude_id=None, brand: str = "") -> Optional[dict]:
     key = site_key(website)
     if not key:
         return None
@@ -601,6 +619,9 @@ def find_previous_linkedin_submission(website: str, exclude_id=None) -> Optional
     }
     if exclude_id:
         query["_id"] = {"$ne": exclude_id}
+    if brand:
+        # Each brand may contact the same website once.
+        query.update(lead_filter(brand, linkedin_campaigns))
     return linkedin_leads.find_one(query, sort=[("submission_completed_at", -1)])
 
 
@@ -698,7 +719,7 @@ def process_linkedin_lead_form(lead_id: str, campaign_id: str) -> dict:
         _complete_lead(lead_id, campaign_id, result)
         return result
 
-    previous = find_previous_linkedin_submission(website, exclude_id=lead_id)
+    previous = find_previous_linkedin_submission(website, exclude_id=lead_id, brand=campaign_brand(campaign))
     if previous:
         result = {
             **resolved,
