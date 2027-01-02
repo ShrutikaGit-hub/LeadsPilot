@@ -85,9 +85,19 @@ def test_length_limits_keep_or_drop_whole_link(monkeypatch):
     text = prepared["fit"](400)
     assert len(text) <= 400 and link in text and text.endswith(ft.WEBSITE) and prepared["state"]["tracked"]
     text = prepared["fit"](200)
-    assert len(text) <= 200 and "/api/track" not in text
+    assert len(text) <= 200 and link in text
+    text = prepared["fit"](150)
+    assert len(text) <= 150 and "/api/track" not in text
     ft.finish_form_message("l1", prepared)
     assert not ft.is_tracked(store.doc)
+
+
+def test_inline_link_is_moved_and_kept_once(monkeypatch):
+    store = setup(monkeypatch)
+    expected = ft.compose(BODY, "Karina Nimkar", DRIVE)
+    for extra in (f"\n\nSee our profile: {DRIVE}.", f"\n\n{ft.PROFILE_INTRO}\n{DRIVE}",
+                  "\n\nView our work here (https://drive.google.com/file/d/abc123/view?usp=sharing)"):
+        assert ft.prepare_form_message(dict(store.doc), CAMPAIGN, BODY + extra)["stored"] == expected, extra
 
 
 def test_without_config(monkeypatch):
@@ -105,4 +115,5 @@ if __name__ == "__main__":
     test_link_is_tracked_and_counted(Dummy())
     test_length_limits_keep_or_drop_whole_link(Dummy())
     test_without_config(Dummy())
+    test_inline_link_is_moved_and_kept_once(Dummy())
     print("form tracking tests passed")

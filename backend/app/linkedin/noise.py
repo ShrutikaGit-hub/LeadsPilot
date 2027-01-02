@@ -17,8 +17,8 @@ logger = logging.getLogger("leadpilot.linkedin.noise")
 
 PENDING, CLEAN, NOISE, RELEASED = "pending", "clean", "noise", "released"
 
-# General hiring wording. Ignored when the opening of the post asks for an agency.
-HIRING_KEYWORDS = (
+# Any match in this list makes a post noise. Use a space where a hyphen may appear.
+NOISE_KEYWORDS = (
     "hiring", "now hiring", "hiring now", "we are hiring", "we're hiring", "hiring alert", "urgent hiring",
     "looking to hire", "want to hire", "need to hire", "planning to hire",
     "join our team", "join our growing team", "join my team", "be a part of our team", "be part of our team",
@@ -26,10 +26,6 @@ HIRING_KEYWORDS = (
     "apply now", "apply here", "how to apply", "interested candidates",
     "job opportunity", "job opportunities", "job description", "job title", "open role", "open roles",
     "notice period", "salary", "internship", "internships", "interns", "vacancy", "vacancies",
-)
-
-# Wording specific to employment. Always treated as noise.
-JOB_KEYWORDS = (
     "job opening", "job openings", "job alert", "job vacancy", "job vacancies",
     "job type", "job location", "job role", "employment type", "open position", "open positions",
     "multiple openings", "immediate opening", "immediate openings", "current openings",
@@ -44,27 +40,12 @@ JOB_KEYWORDS = (
     "nowhiring", "wearehiring", "hiringnow", "jobalert", "jobopening", "jobopenings",
 )
 
-# Posts asking for an agency often say "hiring" too.
-AGENCY_RE = re.compile(
-    r"\b(?:agenc(?:y|ies)|vendors?|service providers?|rfp|"
-    r"(?:design|creative|marketing|development|tech|technology|digital|production|seo|branding|growth|"
-    r"implementation|service|media|advertising|pr|it|software|ai|content) partners?|"
-    r"(?:development|software|it|marketing) (?:company|companies|firm|firms))\b"
-)
-# "We are a digital agency and we're hiring" is still a job post.
-SELF_AGENCY_RE = re.compile(
-    r"\b(?:we are|we're|i run|i own|our|at our|join our|as an?)\s+(?:an?\s+)?(?:[\w&]+\s+){0,4}agenc(?:y|ies)\b"
-    r"|\bagency experience\b|\bagency background\b|\bagency side\b|\b(?:recruitment|staffing|hiring) agenc(?:y|ies)\b"
-)
-OPENING_CHARS = 300
-
 
 def _compile(keywords):
     return [(k, re.compile(r"(?<!\w)" + r"[\s-]+".join(map(re.escape, k.split())) + r"(?!\w)")) for k in keywords]
 
 
-_HIRING = _compile(HIRING_KEYWORDS)
-_JOBS = _compile(JOB_KEYWORDS)
+_NOISE = _compile(NOISE_KEYWORDS)
 
 
 def _normalize(text: str) -> str:
@@ -82,11 +63,7 @@ def match_keywords(text: str) -> list[str]:
     body = _normalize(text)
     if not body:
         return []
-    jobs = [k for k, rx in _JOBS if rx.search(body)]
-    hiring = [k for k, rx in _HIRING if rx.search(body)]
-    if not jobs and AGENCY_RE.search(SELF_AGENCY_RE.sub(" ", body[:OPENING_CHARS])):
-        return []
-    found = hiring + jobs
+    found = [k for k, rx in _NOISE if rx.search(body)]
     return [k for k in found if not any(k != other and re.search(rf"(?<!\w){re.escape(k)}(?!\w)", other) for other in found)][:6]
 
 

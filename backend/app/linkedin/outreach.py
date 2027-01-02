@@ -318,7 +318,7 @@ def _website_reachable(url: str) -> bool:
         return False
 
 
-def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> str:
+def outreach_context(lead: dict, campaign: dict, website: str, company: str, for_email: bool = False) -> str:
     """Recipient, post, and sender details given to Gemini with the campaign prompt."""
     info = lead.get("lead") or {}
     post = lead.get("post") or {}
@@ -343,7 +343,10 @@ def outreach_context(lead: dict, campaign: dict, website: str, company: str) -> 
         ("Previous email step", str(lead.get("email_step") or 0)),
         ("Previous email subject", lead.get("email_subject") or "(none)"),
     ]
-    if lead.get("form_submit_status") in ("confirmed", "attempted", "submitted") and lead.get("generated_message"):
+    if for_email:
+        # The email signature is added later, so Gemini is not shown details to copy into one.
+        details = [d for d in details if d[0] not in ("Sender name", "Sender website", "Sender email")]
+    elif lead.get("form_submit_status") in ("confirmed", "attempted", "submitted") and lead.get("generated_message"):
         details.append(("Previous form message", lead.get("generated_message")))
     return "\n".join(f"{label}: {value}" for label, value in details)
 
@@ -431,7 +434,7 @@ Follow these campaign instructions exactly:
 {ai_prompt}
 
 {final_check(campaign)}
-- End with the call to action. Leave out the sign-off, signature, and company profile link; they are added automatically.
+- End with the call to action. Leave out the sign-off, signature, company profile link, and all other links; the link and signature are added automatically. This overrides any conflicting campaign instruction.
 """
     try:
         message = plain_text(_gemini_generate(prompt, tools=website_tools(website)))

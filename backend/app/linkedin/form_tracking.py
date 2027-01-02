@@ -78,6 +78,50 @@ def strip_signature(message: str, sender: str = "") -> str:
     return "\n".join(lines[:cut]).strip()
 
 
+def _profile_pattern(profile: str):
+    """Match the profile link, including other forms of the same Google Drive file."""
+    drive = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]+)", profile or "")
+    if drive:
+        return re.compile(r"\(?<?https?://(?:drive|docs)\.google\.com/[^\s)<>]*" + re.escape(drive.group(1))
+                          + r"[^\s)<>]*?(?=[.,;:!?]*(?:[\s)<>]|$))>?\)?")
+    return re.compile(r"\(?<?" + re.escape(profile) + r">?\)?")
+
+
+def normalize_profile_link(text: str, profile: str) -> str:
+    if not profile:
+        return text
+    return _profile_pattern(profile).sub(
+        lambda m: re.sub(r"https?://[^\s)<>]+", lambda _: profile, m.group(0), count=1), text)
+
+
+def without_profile_link(body: str, profile: str) -> str:
+    """Drop a profile link written into the body so it is added once, in the usual place."""
+    if not profile:
+        return body
+    pattern = _profile_pattern(profile)
+    if not pattern.search(body):
+        return body
+    kept = []
+    for line in body.split("\n"):
+        match = pattern.search(line)
+        if not match:
+            kept.append(line)
+            continue
+        before = line[:match.start()].rstrip(" :-–—")
+        after = pattern.sub("", line[match.end():]).lstrip(" .,;:")
+        # Remove the sentence that introduced the link.
+        before = re.split(r"(?<=[.!?])\s+(?=[^.!?]*$)", before)[0] if re.search(r"[.!?]\s+\S", before) else ""
+        if not before and not after and kept:
+            while kept and not kept[-1].strip():
+                kept.pop()
+            if kept and kept[-1].rstrip().endswith(":"):
+                kept.pop()
+        rest = " ".join(part for part in (before.strip(), after.strip()) if part)
+        if rest:
+            kept.append(rest)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def compose(body: str, sender: str = "", link: str = "", brand: str = SOCIALCHAMPS) -> str:
     info = brand if isinstance(brand, dict) else BRANDS[brand]
     signature = "\n".join(["Best regards,", (sender or "").strip() or DEFAULT_SENDER, info["company"], info["website"]])
@@ -93,6 +137,13 @@ def fit_message(body: str, sender: str, link: str, limit: int, brand: str = SOCI
     for candidate in ([link, ""] if link else [""]):
         room = limit - len(compose("", sender, candidate, brand)) - 2
         if room < min(MIN_BODY, len(body)):
+            if candidate:
+                # Keep the link on short forms by dropping the intro line and the website line.
+                tail = "\n\n" + "\n".join([candidate, "", "Best regards,", (sender or "").strip() or DEFAULT_SENDER])
+                room = limit - len(tail)
+                if room >= min(MIN_BODY, len(body)):
+                    short = body if len(body) <= room else body[:room - 3].rsplit(" ", 1)[0].rstrip(" .,;:-") + "..."
+                    return short + tail, True
             continue
         short = body
         if len(short) > room:
@@ -108,9 +159,9 @@ def prepare_form_message(lead: dict, campaign: dict, message: str) -> dict:
     brand = brand_info(campaign)
     profile = str(config.COMPANY_PROFILE_URL or "").strip() if is_socialchamps(campaign) else custom_link(campaign)
     profile = profile if is_http_url(profile) else ""
-    body = strip_signature(message, sender) or (message or "").strip()
-    inline = bool(profile) and profile in body
-    appended = "" if inline else profile
+    cleaned = without_profile_link((message or "").replace("\r\n", "\n"), profile) or message
+    body = strip_signature(cleaned, sender) or (message or "").strip()
+    appended = profile
 
     token, link = "", ""
     if profile and config.PUBLIC_BASE_URL:
@@ -130,19 +181,18 @@ def prepare_form_message(lead: dict, campaign: dict, message: str) -> dict:
     if not token and lead.get("form_link_tracked"):
         linkedin_leads.update_one({"_id": lead["_id"]}, {"$set": {"form_link_tracked": False}})
 
-    sent_body = body.replace(profile, link) if inline and link else body
-    sent_link = link if appended and link else appended
+    sent_link = link or appended
     state = {"tracked": bool(link)}
 
     def fit(limit: int) -> str:
-        text, kept = fit_message(sent_body, sender, sent_link, limit, brand)
+        text, kept = fit_message(body, sender, sent_link, limit, brand)
         if link:
-            state["tracked"] = (link in text) if inline else kept
+            state["tracked"] = kept
         return text
 
     return {
         "stored": compose(body, sender, appended, brand),
-        "submitted": compose(sent_body, sender, sent_link, brand),
+        "submitted": compose(body, sender, sent_link, brand),
         "fit": fit,
         "state": state,
     }

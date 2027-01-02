@@ -1,5 +1,6 @@
 """Default LinkedIn outreach prompts: one for contact forms, one for emails."""
 import hashlib
+import re
 
 IMPLEMENTATION_HEADER = "Prompt Implementation Instructions"
 
@@ -96,6 +97,11 @@ Avoid multiple questions or CTAs.
 STEP 6: CTA
 End with one simple, low-pressure invitation to share a brief or have a short introductory discussion.
 The objective is to understand the requirement before proposing a customised approach.
+
+STEP 7: COMPANY PROFILE LINK AND SIGNATURE
+Stop writing after the call to action.
+Do not include the company profile link, any other link, a sign-off such as "Best regards,", the sender's name or a signature.
+The company profile link and the signature are added automatically to every message.
  
 OUTPUT:
 Return ONLY the final LinkedIn message.
@@ -109,7 +115,7 @@ Please implement the above LinkedIn and Email prompts with the following guideli
 - Lead with the prospect's requirement, establish relevant agency experience and communicate broader capabilities naturally.
 - Do not generate a complete solution or proposal before understanding the prospect's brief.
 - LinkedIn and email must be generated independently, with different writing styles and appropriate lengths.
-- The email must include the configured company profile URL, not an attachment.
+- Do not write the company profile URL in this message. It is added automatically.
 - Do not invent company information, client references, technical capabilities or business results.
 - Check existing outreach history and contact eligibility before sending to avoid duplicate or inappropriate outreach.
 - Return only ready-to-send messages in the formats specified in the prompts.
@@ -190,9 +196,9 @@ Based on the discussion, SocialChamps can develop a customised approach and prop
 Do not make assumptions about the recipient's existing business or marketing challenges.
  
 STEP 6: COMPANY PROFILE LINK
-Include the official SocialChamps Company Profile  link.
-COMPANY_PROFILE_URL = {{company_profile_url}}
-Introduce it naturally towards the end of the email.
+Include the official SocialChamps Company Profile link in every email, including follow-ups.
+Company profile link: {{company_profile_url}}
+Introduce it naturally towards the end of the email, before the call to action.
  
 Suggested wording:
 "For a broader overview of our experience, capabilities and selected work, you can also explore our company profile here: {{company_profile_url}}."
@@ -226,14 +232,10 @@ Schedule a 15–20 minute introductory discussion.
 Position the discussion as an opportunity to understand the requirement before recommending a customised approach and proposal.
 Do not push for an immediate sales presentation or commercial commitment.
  
-STEP 9: WEBSITE AND SIGNATURE
-SocialChamps Website:
-https://socialchamps.com/
-Include naturally where appropriate, without unnecessarily repeating the company profile link.
- 
-Signature:
+STEP 9: SIGN-OFF
+End the email with exactly this line and nothing after it:
 Best regards,
-End the email with "Best regards," only. Do not add the sender's name, company name, title, phone number, email address or website after it. The email signature is added automatically.
+Do not add the sender's name, company name, title, phone number, email address or website after it, on the same line or on new lines. Do not add the SocialChamps website anywhere in the email. The email signature is added automatically.
  
 STEP 10: FINAL VALIDATION
 Before generating the email, verify:
@@ -246,6 +248,7 @@ Does the email avoid premature solution selling?
 Is the company profile link correct, if available?
 Does the CTA encourage a brief or introductory discussion?
 Does the email sound personal and commercially relevant?
+Does the email end with "Best regards," and nothing after it?
 Are all claims supported by available information?
 Revise the email if any of these conditions are not met.
 OUTPUT:
@@ -335,15 +338,26 @@ Subject: [Personalised subject line]
 _OLD_FORM_PROMPT_HASHES = {
     "e615174127748650dc8c28d3aa45c934375d00d54c736a4af2b8a0b2362d387d",
     "9d36e07e6f74f041c0708d6c2b1da6536ad9fe7547378ddbd2c0096c19ba5e73",
+    "4453ad4f01ec67407a32e484abfcb75301f4f5113a9bee42c005b7b763fa7ce3",
 }
 _OLD_EMAIL_PROMPT_HASHES = {
     "00a5b1a79505783e7fc21f09e4bcb96073112a0e8d9cb8b6978e7ad6f535cd62",
     "5141cf97caa39f410b4d642a11eab4ab13bb7be9186c05593f2a8f862aceb599",
+    "8dc655c7a2f30022df2691818d1eaf271cd61b0865b1875d9859eeb16139325f",
 }
 
 
 def _prompt_digest(text: str) -> str:
     return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
+_EMAIL_LINK_RULE = "The email must include the configured company profile URL, not an attachment."
+_FORM_LINK_RULE = "Do not write the company profile URL in this message. It is added automatically."
+# A typed signature block in a saved email prompt, up to the next step.
+_SAVED_SIGNATURE_RE = re.compile(
+    r"^[ \t]*Signature:[ \t]*\r?\n[ \t]*Best regards,?[ \t]*\r?\n(?:(?![ \t]*(?:STEP \d|OUTPUT|Prompt Implementation))[^\n]*\n?){0,8}",
+    re.I | re.M,
+)
 
 
 def with_implementation_instructions(prompt: str) -> str:
@@ -358,6 +372,8 @@ def apply_company_profile_url(prompt: str, url: str = "") -> str:
     """Insert the configured company profile URL into an email prompt."""
     value = str(url or "").strip()
     text = str(prompt or "")
+    # A URL pasted inside the placeholder braces, such as {{https://...}}.
+    text = re.sub(r"\{\{\s*https?://[^}\s]+\s*\}\}", "{{company_profile_url}}", text)
     if value:
         return text.replace("{{company_profile_url}}", value)
     text = text.replace("{{company_profile_url}}", "")
@@ -404,7 +420,7 @@ def form_prompt(saved, brand: str = "", info: dict = None) -> str:
         return _sociocreator_prompt(text, DEFAULT_SOCIOCREATOR_FORM_PROMPT, DEFAULT_LINKEDIN_AI_PROMPT)
     if not text or _prompt_digest(text) in _OLD_FORM_PROMPT_HASHES:
         return DEFAULT_LINKEDIN_AI_PROMPT
-    return with_implementation_instructions(text)
+    return with_implementation_instructions(text).replace(_EMAIL_LINK_RULE, _FORM_LINK_RULE)
 
 
 def email_prompt(saved, brand: str = "", info: dict = None) -> str:
@@ -416,4 +432,6 @@ def email_prompt(saved, brand: str = "", info: dict = None) -> str:
         return _sociocreator_prompt(text, DEFAULT_SOCIOCREATOR_EMAIL_PROMPT, DEFAULT_EMAIL_AI_PROMPT)
     if not text or _prompt_digest(text) in _OLD_EMAIL_PROMPT_HASHES:
         return DEFAULT_EMAIL_AI_PROMPT
+    text = _SAVED_SIGNATURE_RE.sub(
+        'Sign-off:\nEnd the email with "Best regards," only. The email signature is added automatically.\n\n', text)
     return with_implementation_instructions(text)

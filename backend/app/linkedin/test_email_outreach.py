@@ -167,6 +167,7 @@ def test_first_email_uses_email_prompt_not_form_message(monkeypatch):
         return "Subject: SEO support\n\nHi Asha"
 
     monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", fake_generate)
+    monkeypatch.setattr("app.linkedin.email_outreach.COMPANY_PROFILE_URL", "")
     lead = {"generated_message": "FORM TEXT", "form_submit_status": "confirmed", "post": {"content": "Need SEO"}}
     campaign = {"ai_prompt": "FORM PROMPT", "email_ai_prompt": "EMAIL PROMPT", "message_subject": "Business enquiry"}
     assert generate_linkedin_email(lead, campaign, "", "Acme", 1) == ("SEO support", "Hi Asha\n\nBest regards,", "generated", "")
@@ -186,9 +187,11 @@ def test_follow_up_keeps_first_subject(monkeypatch):
         return "Subject: Something new\n\nShort follow-up"
 
     monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", fake_generate)
-    lead = {"email_subject": "SEO support", "email_message": "FIRST EMAIL", "email_ai_status": "generated"}
+    monkeypatch.setattr("app.linkedin.email_outreach.COMPANY_PROFILE_URL", "")
+    lead = {"email_subject": "SEO support", "email_message": "FIRST EMAIL\n\nBest regards,\nKarina Nimkar", "email_ai_status": "generated"}
     subject, body, _, _ = generate_linkedin_email(lead, {}, "", "Acme", 2)
     assert (subject, body) == ("SEO support", "Short follow-up\n\nBest regards,")
+    assert "Karina" not in prompts[0] and "Sender name" not in prompts[0]
     assert "FIRST EMAIL" in prompts[0] and "follow-up email 2 of 4" in prompts[0]
 
 
@@ -197,6 +200,7 @@ def test_email_fallback_and_retry(monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr("app.linkedin.email_outreach._gemini_generate", broken)
+    monkeypatch.setattr("app.linkedin.email_outreach.COMPANY_PROFILE_URL", "")
     campaign = {"message_subject": "Business enquiry", "message_template": "Hi {{business_name}}"}
     subject, body, status, _ = generate_linkedin_email({}, campaign, "", "Acme", 1)
     assert (subject, body, status) == ("Business enquiry", "Hi Acme\n\nBest regards,", "fallback_error")
@@ -212,8 +216,14 @@ def test_email_ends_with_sign_off_only(monkeypatch):
     expected = f"{body}\n\nBest regards,"
     for ending in ("", "\n\nBest regards,", "\n\nRegards",
                    "\n\nBest regards,\nKarina Nimkar\nSocialChamps Media Pvt. Ltd.\nhttps://socialchamps.com/",
-                   "\n\nKarina Nimkar\nSocialChamps Media Pvt. Ltd."):
-        assert with_sign_off(body + ending, "Karina Nimkar") == expected
+                   "\n\nKarina Nimkar\nSocialChamps Media Pvt. Ltd.",
+                   "\n\nBest regards, Karina Nimkar, SocialChamps Media Pvt. Ltd.",
+                   " Best regards,\nKarina Nimkar",
+                   "\n\nKarina | SocialChamps Media Pvt. Ltd."):
+        assert with_sign_off(body + ending, "Karina Nimkar") == expected, ending
+    assert profile in with_sign_off("Hi Asha,\n\nOpen to a chat?")
+    other = profile.replace("/view", "/view?usp=sharing")
+    assert with_sign_off(body.replace(profile, other) + "", "Karina Nimkar") == expected
     moved = with_sign_off(f"Hi Asha,\n\nOpen to a chat?\n\nBest regards,\nKarina Nimkar\n{profile}")
     assert profile in moved and "Karina" not in moved and moved.endswith("Best regards,")
 
@@ -244,6 +254,9 @@ def test_prompt_defaults():
     assert custom_form.count(IMPLEMENTATION_HEADER) == 1
     assert custom_email.count(IMPLEMENTATION_HEADER) == 1
     assert email_prompt(None) == DEFAULT_EMAIL_AI_PROMPT
+    assert "The email must include" not in custom_form and "The email must include" in custom_email
+    old = email_prompt("Mine\nSignature:\nBest regards,\n[Sender Name]\nSocialChamps Media Pvt. Ltd.\n \nSTEP 10: CHECK")
+    assert "[Sender Name]" not in old and "STEP 10: CHECK" in old
     filled = apply_company_profile_url("See {{company_profile_url}}", "https://socialchamps.com/profile")
     assert "https://socialchamps.com/profile" in filled
     assert "{{company_profile_url}}" not in filled

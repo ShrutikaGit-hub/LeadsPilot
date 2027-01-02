@@ -21,7 +21,7 @@ from .brands import brand_info, brand_signature, campaign_brand, custom_link, is
 from .contact_lookup import LOOKUP_SOURCES, fill_and_save_missing_contacts, stored_other_info_email
 from .dedupe import visible
 from .enrichment import SKIP_EMAIL_MARKERS, _public_email
-from .form_tracking import DEFAULT_SENDER, SIGN_OFF_RE, strip_signature
+from .form_tracking import DEFAULT_SENDER, SIGN_OFF_RE, normalize_profile_link, strip_signature, without_profile_link
 from .outreach import (
     final_check,
     _gemini_generate,
@@ -268,13 +268,23 @@ def _profile_url(campaign: dict) -> str:
     return _text(COMPANY_PROFILE_URL) if is_socialchamps(campaign) else custom_link(campaign)
 
 
-def with_sign_off(body: str, sender: str = "", campaign: dict = None) -> str:
-    """End the email with 'Best regards,' only. The mailer adds the HTML signature."""
+# "Best regards, Karina Nimkar" on one line, or after the last sentence.
+_INLINE_SIGN_OFF_RE = re.compile(
+    r"(?:^|(?<=[.!?])[ \t]+)[ \t*_]*((?:(?:best|kind|kindest|warm|warmest|many)[ \t]+)?regards|sincerely|yours sincerely|"
+    r"yours truly|yours faithfully|cheers|with best wishes|best wishes|warm wishes)[ \t]*[,.!:–—-][ \t*_]*",
+    re.I | re.M,
+)
+
+
+def _email_core(body: str, sender: str = "", campaign: dict = None) -> str:
+    """Return the email text without any sign-off or typed signature."""
     text = _text(body).replace("\r\n", "\n")
+    name = _text(sender) or DEFAULT_SENDER
+    info = brand_info(campaign or {})
+    marks = [m.lower() for m in (name, name.split()[0], info.get("company"), info.get("label")) if m]
     lines = text.split("\n")
     filled = [i for i, line in enumerate(lines) if line.strip()]
-    tail = filled[-10:]
-    core = None
+    tail = filled[-12:]
     for pos, index in enumerate(tail):
         line = lines[index].strip().strip("*_ ")
         rest = [lines[i].strip() for i in tail[pos + 1:]]
@@ -282,16 +292,41 @@ def with_sign_off(body: str, sender: str = "", campaign: dict = None) -> str:
         if index and len(line) <= 60 and SIGN_OFF_RE.match(line) and all(
             len(r) <= 80 or "http" in r for r in rest
         ):
-            core = "\n".join(lines[:index]).strip()
+            return "\n".join(lines[:index]).strip()
+    for match in reversed(list(_INLINE_SIGN_OFF_RE.finditer(text))):
+        rest = text[match.end():].strip()
+        if match.start() and len(rest) <= 400 and (
+            len(rest) <= 120 or any(m in rest.lower() for m in marks)
+        ):
+            return text[:match.start()].strip()
+    core = strip_signature(text, name)
+    # A signature with no sign-off, such as "Karina | SocialChamps Media Pvt. Ltd.".
+    lines = core.split("\n")
+    cut = len(lines)
+    for index in range(len(lines) - 1, max(0, len(lines) - 8), -1):
+        line = lines[index].strip().lstrip("-–— ").lower()
+        if not line:
+            continue
+        if len(line) > 100 or len(line.split()) > 10 or not (
+            any(line.startswith(m) for m in marks) or (index == cut - 1 and cut < len(lines) and len(line.split()) <= 6)
+            or re.match(r"(?:team\s+|\[?sender)", line) or re.search(r"https?://|www\.|@|\+?\d[\d\s-]{8,}", line)
+        ):
             break
-    if core is None:
-        core = strip_signature(text, _text(sender) or DEFAULT_SENDER)
-    core = core or text
+        cut = index
+    block = "\n".join(lines[cut:]).lower()
+    if any(m in block for m in marks):
+        core = "\n".join(lines[:cut]).strip()
+    return core or text
+
+
+def with_sign_off(body: str, sender: str = "", campaign: dict = None) -> str:
+    """End the email with 'Best regards,' only. The mailer adds the HTML signature."""
     profile = _profile_url(campaign or {})
-    intro = brand_info(campaign)["intro"]
-    # Click tracking needs the profile link, so keep it if it sat in the removed signature.
-    if profile and profile in text and profile not in core:
-        core = f"{core}\n\n{intro}\n{profile}"
+    text = normalize_profile_link(_text(body).replace("\r\n", "\n"), profile)
+    core = _email_core(text, sender, campaign)
+    # Every email carries the profile link, which click tracking also needs.
+    if profile and profile not in core:
+        core = f"{core}\n\n{brand_info(campaign)['intro']}\n{profile}"
     return f"{core}\n\nBest regards,"
 
 
@@ -314,6 +349,13 @@ def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: s
         return saved_subject, with_sign_off(previous, campaign.get("sender_name"), campaign), "reused", ""
 
     notes = ""
+    brand = campaign_brand(campaign)
+    profile = _profile_url(campaign)
+
+    def history_text(message):
+        # Earlier messages may hold a typed signature that Gemini would copy.
+        return _email_core(without_profile_link(_text(message), profile), campaign.get("sender_name"), campaign)
+
     if step > 1:
         notes = (
             f"\nThis is follow-up email {step} of {campaign_max_emails(campaign)}. "
@@ -321,19 +363,18 @@ def generate_linkedin_email(lead: dict, campaign: dict, website: str, company: s
             "- Write 40-70 words. Do not repeat the full original pitch.\n"
             "- Mention briefly that you emailed earlier. Do not claim they replied.\n"
             "- Keep one CTA, the sign-off, and the required output format.\n"
-            f"Previous email:\n{previous or '(not available)'}\n"
+            f"Previous email:\n{history_text(previous) or '(not available)'}\n"
         )
     elif lead.get("form_submit_status") in ("confirmed", "attempted", "submitted") and _text(lead.get("generated_message")):
         notes = (
             "\nSubmission history: this message was already sent through the company's contact form. "
-            f"Do not repeat its wording:\n{_text(lead.get('generated_message'))}\n"
+            f"Do not repeat its wording:\n{history_text(lead.get('generated_message'))}\n"
         )
-    brand = campaign_brand(campaign)
-    profile = _profile_url(campaign)
+    link_rule = f"- Include this exact link once, before the sign-off: {profile}\n" if profile else ""
     prompt = f"""
 Write an outreach email for this LinkedIn lead.
 
-{outreach_context(lead, campaign, website, company)}
+{outreach_context(lead, campaign, website, company, for_email=True)}
 
 Personalize from the post first. Use the website only as supporting context.
 
@@ -342,7 +383,7 @@ Follow these campaign instructions exactly:
 Configured {brand_info(campaign)["label"]} company profile URL: {profile or "(unavailable)"}
 {notes}
 {final_check(campaign)}
-- End the email with "Best regards," on its own line. Write nothing after it: no name, title, company, phone, email, or website. The email signature is added automatically. This overrides any conflicting campaign instruction.
+{link_rule}- End the email with "Best regards," on its own line. Write nothing after it: no name, title, company, phone, email, or website. The email signature is added automatically. This overrides any conflicting campaign instruction.
 """
     try:
         subject, body = split_email(plain_text(_gemini_generate(prompt, tools=website_tools(website))))

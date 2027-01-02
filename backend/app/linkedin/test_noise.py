@@ -13,10 +13,13 @@ def test_hiring_posts_are_noise():
     assert noise.match_keywords("Full-time role at our agency") == ["full time role"]
 
 
-def test_agency_requests_are_kept():
+def test_keywords_apply_without_exceptions():
+    assert noise.match_keywords("Looking to Hire an SEO Expert / Agency!") == ["looking to hire"]
+    assert noise.match_keywords("#Hiring We need a design partner for our event") == ["hiring"]
+
+
+def test_posts_without_keywords_are_kept():
     for text in ("", "Looking for a marketing agency for our brand",
-                 "Looking to Hire an SEO Expert / Agency!",
-                 "#Hiring We need a design partner for our event",
                  "Need a website developer to build our company site"):
         assert noise.match_keywords(text) == [], text
 
